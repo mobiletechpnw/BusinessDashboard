@@ -370,8 +370,9 @@ function renderToday() {
   try { catTotals = VPCUtil.customCatTotals(); } catch (e) {}
   const allTime = VPCUtil.salesInPeriod('');
   const profit = orders.reduce((s, o) => s + (o.salePrice || 0) - (o.cogs || 0), 0)
-    + jt.reduce((s, x) => s + (x.revenue || 0), 0) - jt.reduce((s, x) => s + (x.qty || 0), 0) * 0.747
-    + pins.reduce((s, x) => s + (x.revenue || 0), 0) - pins.reduce((s, x) => s + (x.qty || 0), 0) * 0.95
+    // Same per-unit cost the Sales Hub charges (weighted over every batch).
+    + jt.reduce((s, x) => s + (x.revenue || 0), 0) - jt.reduce((s, x) => s + (x.qty || 0), 0) * VPCUtil.productAvgCost('jt')
+    + pins.reduce((s, x) => s + (x.revenue || 0), 0) - pins.reduce((s, x) => s + (x.qty || 0), 0) * VPCUtil.productAvgCost('pin')
     + catTotals.reduce((s, t) => s + (t.profit || 0), 0);
   const margin = allTime.revenue > 0 ? Math.round(profit / allTime.revenue * 100) : 0;
   const active = goals.filter(x => !x.done);

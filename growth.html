@@ -385,7 +385,7 @@ function followersAgo(days) {
   const latest = s[s.length - 1].date;
   const target = new Date(latest + 'T00:00:00');
   target.setDate(target.getDate() - days);
-  const t = target.toISOString().slice(0, 10);
+  const t = target.toLocaleDateString('en-CA'); // local date — toISOString shifts it a day east of UTC
   let pick = null;
   for (const snap of s) { if (snap.date <= t) pick = snap; }
   return pick ? pick.followers : s[0].followers;
@@ -492,7 +492,7 @@ function drawChart() {
     const latest = s.length ? s[s.length - 1].date : null;
     if (latest) {
       const cut = new Date(latest + 'T00:00:00'); cut.setDate(cut.getDate() - n);
-      const c = cut.toISOString().slice(0, 10);
+      const c = cut.toLocaleDateString('en-CA');
       s = s.filter(x => x.date >= c);
     }
   }

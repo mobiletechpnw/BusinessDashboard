@@ -160,7 +160,7 @@
       <div class="cost-row">
         <div>
           <div class="cost-label">Jet Tag (per tag)</div>
-          <div class="cost-sub">Current calculated: ~$0.86/tag</div>
+          <div class="cost-sub" id="cost-jettag-sub">Calculated from your batches</div>
         </div>
         <div class="cost-input-wrap">
           <span class="text-2">$</span>
@@ -170,7 +170,7 @@
       <div class="cost-row">
         <div>
           <div class="cost-label">Pin (per pin)</div>
-          <div class="cost-sub">Current calculated: ~$0.95/pin</div>
+          <div class="cost-sub" id="cost-pin-sub">Calculated from your batches</div>
         </div>
         <div class="cost-input-wrap">
           <span class="text-2">$</span>
@@ -261,8 +261,14 @@ const PIN_KEY    = VPCUtil.KEYS.pins;
 const EV_KEY     = VPCUtil.KEYS.events;
 const COSTS_KEY  = VPCUtil.KEYS.costs;
 
-const JT_COST_DEFAULT  = 0.862;
-const PIN_COST_DEFAULT = 0.95;
+// Jet Tag / Pin cost: the Sales Hub's calculated weighted-average cost,
+// unless you typed your own here. Older versions pre-filled and saved these
+// fixed defaults on any Save, freezing the cost — a saved value equal to one
+// of them counts as "not set".
+const LEGACY_DEFAULT = { jettag: 0.862, pin: 0.95 };
+const calcCost = { jettag: () => VPCUtil.productAvgCost('jt'), pin: () => VPCUtil.productAvgCost('pin') };
+const overrideOf = (saved, k) =>
+  typeof saved[k] === 'number' && saved[k] > 0 && saved[k] !== LEGACY_DEFAULT[k] ? saved[k] : null;
 
 // ── Helpers ──
 const $   = id => document.getElementById(id);
@@ -286,16 +292,16 @@ function getCosts() {
   const saved = JSON.parse(localStorage.getItem(COSTS_KEY) || '{}');
   return {
     riser:  saved.riser  ?? null,
-    jettag: saved.jettag ?? JT_COST_DEFAULT,
-    pin:    saved.pin    ?? PIN_COST_DEFAULT,
+    jettag: overrideOf(saved, 'jettag') ?? calcCost.jettag(),
+    pin:    overrideOf(saved, 'pin')    ?? calcCost.pin(),
   };
 }
 
 function saveCosts() {
   const costs = {
     riser:  parseFloat($('cost-riser').value)  || null,
-    jettag: parseFloat($('cost-jettag').value) || JT_COST_DEFAULT,
-    pin:    parseFloat($('cost-pin').value)    || PIN_COST_DEFAULT,
+    jettag: parseFloat($('cost-jettag').value) || null, // blank → calculated
+    pin:    parseFloat($('cost-pin').value)    || null,
   };
   localStorage.setItem(COSTS_KEY, JSON.stringify(costs));
   if (typeof auditLog === 'function') auditLog('SAVE_COSTS', VPCUtil.KEYS.costs, 'Cost config updated');
@@ -304,10 +310,18 @@ function saveCosts() {
 }
 
 function loadCostInputs() {
-  const c = getCosts();
-  if (c.riser  !== null) $('cost-riser').value  = c.riser;
-  if (c.jettag)          $('cost-jettag').value = c.jettag.toFixed(3);
-  if (c.pin)             $('cost-pin').value    = c.pin.toFixed(3);
+  const saved = JSON.parse(localStorage.getItem(COSTS_KEY) || '{}');
+  if (saved.riser != null) $('cost-riser').value = saved.riser;
+  // Only a cost you set fills the box; the calculated one shows as the
+  // placeholder and in the line under the label, and stays live.
+  for (const [k, unit] of [['jettag', 'tag'], ['pin', 'pin']]) {
+    const own = overrideOf(saved, k), calc = calcCost[k]();
+    $('cost-' + k).value = own != null ? own.toFixed(3) : '';
+    $('cost-' + k).placeholder = calc.toFixed(3);
+    $('cost-' + k + '-sub').textContent = own != null
+      ? 'Using your cost · calculated from your batches: ~$' + calc.toFixed(2) + '/' + unit
+      : 'Calculated from your batches: ~$' + calc.toFixed(2) + '/' + unit + ' — type a cost to override';
+  }
 }
 
 // ── Tab ──
