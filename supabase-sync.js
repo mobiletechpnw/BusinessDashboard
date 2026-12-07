@@ -7,8 +7,20 @@
  *  - Session stored in localStorage, auto-refreshed when near expiry
  *  - localStorage is the primary read source (instant); Supabase is the persistence layer
  *  - Every localStorage write auto-pushes to Supabase (monkey-patched setItem)
- *  - On every page load: pull from Supabase → re-render if new data arrived
+ *  - On every page load, on focus and every 90s: pull from Supabase → re-render
  *  - Offline: works on localStorage, queues pushes for next online moment
+ *
+ * Several devices, one account — nothing is overwritten blindly:
+ *  - For each key this device remembers the last version it agreed on with
+ *    the cloud: `${key}__base` (the value) and `${key}__ver` (the row's
+ *    updated_at, used as an opaque version tag — never compared as a time,
+ *    so a device whose clock is off can't win or lose because of it).
+ *  - A push only lands if the cloud row is still at `__ver` (conditional
+ *    PATCH). If another device pushed in between, this device fetches the
+ *    newer copy, merges (VPCUtil.merge3: both devices' adds, edits and
+ *    deletes kept, record by record) and pushes the merge.
+ *  - A pull takes the cloud copy outright unless this device has changes it
+ *    hasn't pushed yet; then it merges the two the same way.
  */
 
 'use strict';
@@ -91,19 +103,14 @@ const SYNC_KEYS = [
   'vpc_pipeline_v1',
 ];
 
-// Initialize __ts for any SYNC_KEY that has data but no timestamp
-(function initTimestamps() {
-  SYNC_KEYS.forEach((k) => {
-    if (localStorage.getItem(k) && !localStorage.getItem(`${k}__ts`)) {
-      try {
-        localStorage.setItem(`${k}__ts`, Date.now().toString());
-      } catch (e) {}
-    }
-  });
-})();
-
 const LAST_SYNC_KEY = 'vpc_last_sync_at';
 const PUSH_QUEUE_KEY = 'vpc_push_queue';
+const BASE_SUFFIX = '__base'; // value last agreed with the cloud (JSON string)
+const VER_SUFFIX = '__ver'; // cloud updated_at of that agreement (opaque tag)
+// A key whose __ts is exactly '1' holds built-in starter data written on a
+// device's first run (see util.js seedOrders, the pipeline seed). It is never
+// "this device's changes": the cloud copy always replaces it.
+const SEED_TS = '1';
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
@@ -224,24 +231,69 @@ async function sbFetch(path, opts = {}) {
   });
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`Supabase ${opts.method || 'GET'} ${path}: ${res.status} — ${err}`);
+    const e = new Error(`Supabase ${opts.method || 'GET'} ${path}: ${res.status} — ${err}`);
+    e.status = res.status;
+    throw e;
   }
   return res.status === 204 ? null : res.json();
 }
 
-async function sbUpsert(key, value) {
+async function sbUserId() {
   const session = await VpcAuth.getValid();
-  if (!session?.user?.id) throw new Error('No authenticated user — cannot upsert');
+  if (!session?.user?.id) throw new Error('No authenticated user — cannot write');
+  return session.user.id;
+}
+
+// A version tag for a new write that can't equal the one it replaces.
+function nextVersion(prev) {
+  let iso = new Date().toISOString();
+  if (iso === prev) iso = new Date(Date.now() + 1).toISOString();
+  return iso;
+}
+
+// Unconditional write — only for an explicit "Force Push" / backup restore.
+async function sbUpsert(key, value) {
+  const user_id = await sbUserId();
   return sbFetch('app_data', {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
-    body: JSON.stringify({
-      key,
-      value,
-      user_id: session.user.id,
-      updated_at: new Date().toISOString(),
-    }),
+    body: JSON.stringify({ key, value, user_id, updated_at: nextVersion() }),
   });
+}
+
+// Create the row; null if it already exists (another device made it first).
+async function sbInsert(key, value) {
+  const user_id = await sbUserId();
+  try {
+    const rows = await sbFetch('app_data', {
+      method: 'POST',
+      body: JSON.stringify({ key, value, user_id, updated_at: nextVersion() }),
+    });
+    return rows?.[0] || null;
+  } catch (e) {
+    if (e.status === 409) return null;
+    throw e;
+  }
+}
+
+// Update the row only if it is still at version `ver`; null if it moved on.
+async function sbUpdateIfVersion(key, value, ver) {
+  const user_id = await sbUserId();
+  const q =
+    `user_id=eq.${encodeURIComponent(user_id)}&key=eq.${encodeURIComponent(key)}` +
+    `&updated_at=eq.${encodeURIComponent(ver)}`;
+  const rows = await sbFetch(`app_data?${q}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ value, updated_at: nextVersion(ver) }),
+  });
+  return rows?.[0] || null;
+}
+
+async function sbGetRow(key) {
+  const rows = await sbFetch(
+    `app_data?key=eq.${encodeURIComponent(key)}&select=key,value,updated_at`
+  );
+  return (rows || []).find((r) => r.key === key) || null;
 }
 
 async function sbFetchAll(keys) {
@@ -303,156 +355,197 @@ const VpcSync = {
     this._updateIndicator(status, detail);
   },
 
+  // ── Per-key sync state ────────────────────────────────────────────────────
+  _base(key) {
+    return localStorage.getItem(key + BASE_SUFFIX);
+  },
+  _ver(key) {
+    return localStorage.getItem(key + VER_SUFFIX);
+  },
+  // Record that this device and the cloud agree on `raw` at version `ver`.
+  _agree(key, raw, ver) {
+    try {
+      localStorage.setItem(key + BASE_SUFFIX, raw);
+    } catch (e) {
+      // Storage full: drop the base rather than fail. Without it the next
+      // merge for this key keeps both sides' records (nothing is lost; a
+      // delete made elsewhere may come back once).
+      localStorage.removeItem(key + BASE_SUFFIX);
+    }
+    localStorage.setItem(key + VER_SUFFIX, ver);
+  },
+  // Does this device hold changes to `key` the cloud hasn't seen?
+  _dirty(key) {
+    const local = localStorage.getItem(key);
+    if (local === null) return false;
+    if (localStorage.getItem(`${key}__ts`) === SEED_TS) return false;
+    const base = this._base(key);
+    if (base !== null) return local !== base;
+    // Never agreed yet (first sync on this device, or data from before this
+    // version): only an edit still waiting in the push queue counts.
+    return key in getPushQueue();
+  },
+  _merge(key, cloudValue) {
+    const parse = (raw) => {
+      if (raw === null || raw === undefined) return undefined;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return raw;
+      }
+    };
+    return VPCUtil.merge3(parse(this._base(key)), parse(localStorage.getItem(key)), cloudValue);
+  },
+  _inflight: new Set(),
+  _chains: new Map(),
+
   async pull() {
     this._emit('syncing', 'Pulling from cloud…');
     this._pulling = true;
     try {
       const rows = await sbFetchAll(SYNC_KEYS);
       let pulled = 0,
+        merged = 0,
         skipped = 0;
-      const conflicts = [];
 
       rows.forEach((row) => {
-        const cloudTs = new Date(row.updated_at).getTime();
-        const localTs = parseInt(localStorage.getItem(`${row.key}__ts`) || '0');
-        // Conflict: cloud is newer than last sync, but local was also edited recently (within 60s)
-        const lastSync = parseInt(localStorage.getItem(LAST_SYNC_KEY) || '0');
-        const localRecentlyEdited = localTs > lastSync && Date.now() - localTs < 60_000;
-        if (cloudTs > localTs && localRecentlyEdited) {
-          conflicts.push({ key: row.key, cloudTs, localTs, value: row.value });
-        } else if (cloudTs >= localTs) {
-          this._writeRemote(row.key, row.value, cloudTs);
-          pulled++;
-        } else {
-          skipped++;
+        const key = row.key;
+        // A push for this key is running; it reconciles with the cloud itself.
+        if (this._inflight.has(key)) return void skipped++;
+        if (row.updated_at === this._ver(key)) return void skipped++; // nothing new
+        const cloudRaw = JSON.stringify(row.value);
+        if (!this._dirty(key)) {
+          if (localStorage.getItem(key) !== cloudRaw) pulled++;
+          this._writeRemote(key, cloudRaw, Date.now());
+          this._agree(key, cloudRaw, row.updated_at);
+          dequeueKey(key);
+          return;
         }
+        // Both this device and the cloud changed the key: keep both.
+        const mergedRaw = JSON.stringify(this._merge(key, row.value));
+        if (mergedRaw !== localStorage.getItem(key)) pulled++;
+        this._writeRemote(key, mergedRaw, Date.now());
+        this._agree(key, cloudRaw, row.updated_at);
+        if (mergedRaw !== cloudRaw)
+          queuePush(key); // send the merge back up
+        else dequeueKey(key);
+        merged++;
       });
 
-      if (conflicts.length > 0) {
-        this._showConflictUI(conflicts, () => {
-          localStorage.setItem(LAST_SYNC_KEY, Date.now().toString());
-          this._emit('synced', `${pulled} synced, ${conflicts.length} conflict(s) resolved`);
-          if (pulled > 0 && typeof window.renderAll === 'function') window.renderAll();
-        });
-      }
-
       localStorage.setItem(LAST_SYNC_KEY, Date.now().toString());
-      this._emit('synced', `Synced ${pulled} keys`);
-      return { pulled, skipped };
+      this._emit('synced', merged ? `Synced — merged ${merged}` : `Synced ${pulled} keys`);
+      return { pulled, skipped, merged };
     } catch (e) {
       console.warn('[VpcSync] pull failed:', e.message);
       this._emit(navigator.onLine ? 'error' : 'offline', e.message);
-      return { pulled: 0, skipped: 0 };
+      return { pulled: 0, skipped: 0, merged: 0 };
     } finally {
       this._pulling = false;
     }
   },
 
-  _showConflictUI(conflicts, onDone) {
-    if (document.getElementById('vpc-conflict-modal')) return;
-    const modal = document.createElement('div');
-    modal.id = 'vpc-conflict-modal';
-    modal.style.cssText =
-      'position:fixed;inset:0;background:rgba(0,0,0,0.8);z-index:99990;display:flex;align-items:center;justify-content:center;';
-    const items = conflicts
-      .map((c) => {
-        const localDate = new Date(c.localTs).toLocaleString();
-        const cloudDate = new Date(c.cloudTs).toLocaleString();
-        const localSize = (localStorage.getItem(c.key) || '').length;
-        const cloudSize = JSON.stringify(c.value).length;
-        return `<div style="background:rgba(255, 214, 10,0.08);border:1px solid rgba(255, 214, 10,0.3);border-radius:8px;padding:14px;margin-bottom:12px;">
-        <div style="font-size:0.82rem;font-weight:600;margin-bottom:8px;color:var(--yellow,#ffd60a)">Conflict: <code style="font-size:0.78rem;background:rgba(0,0,0,0.2);padding:2px 6px;border-radius:8px">${c.key}</code></div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:0.75rem;">
-          <div style="background:rgba(0,0,0,0.2);border-radius:8px;padding:8px;">
-            <div style="color:#a1a1a6;margin-bottom:4px">Local Version</div>
-            <div>Modified: ${localDate}</div>
-            <div style="color:#a1a1a6">${localSize} chars</div>
-          </div>
-          <div style="background:rgba(0,0,0,0.2);border-radius:8px;padding:8px;">
-            <div style="color:#a1a1a6;margin-bottom:4px">Cloud Version</div>
-            <div>Modified: ${cloudDate}</div>
-            <div style="color:#a1a1a6">${cloudSize} chars</div>
-          </div>
-        </div>
-      </div>`;
-      })
-      .join('');
-    modal.innerHTML = `
-      <div style="background:var(--surface,#1c1c1e);border:1px solid var(--border,#3a3a3c);border-radius:12px;padding:28px;width:560px;max-width:95vw;max-height:80vh;overflow-y:auto;">
-        <div style="font-size:1rem;font-weight:600;margin-bottom:6px;">Sync Conflict Detected</div>
-        <div style="font-size:0.78rem;color:#a1a1a6;margin-bottom:20px;">Both local and cloud data were modified. Choose which version to keep for each key.</div>
-        ${items}
-        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap;">
-          <button id="vpc-conf-local" style="background:var(--surface2,#2c2c2e);border:1px solid var(--border,#3a3a3c);color:#f5f5f7;border-radius:8px;padding:8px 16px;font-size:0.82rem;font-weight:600;cursor:pointer;font-family:inherit;">Keep Local (my changes)</button>
-          <button id="vpc-conf-cloud" style="background:var(--accent,#2997ff);border:none;color:#fff;border-radius:8px;padding:8px 16px;font-size:0.82rem;font-weight:600;cursor:pointer;font-family:inherit;">Use Cloud (discard local)</button>
-        </div>
-      </div>`;
-
-    document.body.appendChild(modal);
-
-    document.getElementById('vpc-conf-local').addEventListener('click', () => {
-      // Keep local — push local to cloud to resolve
-      conflicts.forEach((c) => {
-        VpcSync.push(c.key);
-      });
-      modal.remove();
-      onDone();
-    });
-    document.getElementById('vpc-conf-cloud').addEventListener('click', () => {
-      // Use cloud — overwrite local
-      conflicts.forEach((c) => {
-        VpcSync._writeRemote(c.key, c.value, c.cloudTs);
-      });
-      modal.remove();
-      onDone();
-      if (typeof window.renderAll === 'function') window.renderAll();
-    });
+  // Pushes for one key run one at a time, in order.
+  push(key) {
+    if (!SYNC_KEYS.includes(key)) return Promise.resolve();
+    const prev = this._chains.get(key) || Promise.resolve();
+    const next = prev.then(() => this._push(key));
+    this._chains.set(key, next);
+    return next;
   },
 
-  async push(key) {
-    if (!SYNC_KEYS.includes(key)) return;
-    const raw = localStorage.getItem(key);
-    if (raw === null) return;
-    let value;
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      value = raw;
-    }
-
+  async _push(key) {
+    if (localStorage.getItem(key) === null) return;
     if (!navigator.onLine) {
       queuePush(key);
       this._emit('offline', 'Queued (offline)');
       return;
     }
+    this._inflight.add(key);
+    let changedHere = false;
     try {
-      await sbUpsert(key, value);
-      localStorage.setItem(`${key}__ts`, Date.now());
-      dequeueKey(key);
-      this._emit('synced', `Saved ${key}`);
+      // A few rounds: each lost race fetches the newer cloud copy and merges.
+      for (let round = 0; round < 5; round++) {
+        const raw = localStorage.getItem(key);
+        if (raw === null) return;
+        if (localStorage.getItem(`${key}__ts`) === SEED_TS && this._base(key) === null) {
+          // Starter data: never pushed over a real cloud copy.
+          const row = await sbGetRow(key);
+          if (row) {
+            const cloudRaw = JSON.stringify(row.value);
+            this._writeRemote(key, cloudRaw, Date.now());
+            this._agree(key, cloudRaw, row.updated_at);
+            dequeueKey(key);
+            changedHere = cloudRaw !== raw;
+            return;
+          }
+        }
+        if (raw === this._base(key)) return void dequeueKey(key); // cloud already has it
+        let value;
+        try {
+          value = JSON.parse(raw);
+        } catch {
+          value = raw;
+        }
+        const ver = this._ver(key);
+        const saved = ver ? await sbUpdateIfVersion(key, value, ver) : await sbInsert(key, value);
+        if (saved) {
+          this._agree(key, raw, saved.updated_at);
+          // An edit made while the request was out stays queued for next time.
+          if (localStorage.getItem(key) === raw) dequeueKey(key);
+          this._emit('synced', `Saved ${key}`);
+          return;
+        }
+        // Another device got there first — bring its copy in and merge.
+        const row = await sbGetRow(key);
+        if (!row) {
+          localStorage.removeItem(key + VER_SUFFIX); // row gone: create it
+          continue;
+        }
+        if (localStorage.getItem(key) !== raw) continue; // edited meanwhile: redo
+        const mergedRaw = JSON.stringify(this._merge(key, row.value));
+        if (mergedRaw !== raw) changedHere = true;
+        this._writeRemote(key, mergedRaw, Date.now());
+        this._agree(key, JSON.stringify(row.value), row.updated_at);
+      }
+      queuePush(key); // still racing after 5 rounds: retry on the next sync
     } catch (e) {
       console.warn('[VpcSync] push failed:', e.message);
       queuePush(key);
-      this._emit('error', e.message);
+      this._emit(navigator.onLine ? 'error' : 'offline', e.message);
+    } finally {
+      this._inflight.delete(key);
+      if (changedHere && typeof window.renderAll === 'function') window.renderAll();
     }
   },
 
-  async pushAll() {
+  // Sends every key to the cloud. By default each key goes through the same
+  // merge-safe push as everyday edits. { force: true } overwrites the cloud
+  // with this device's copy — only for Back Office "Force Push" and restoring
+  // a backup, where replacing the cloud is the point.
+  async pushAll({ force = false } = {}) {
     this._emit('syncing', 'Uploading all data…');
     let ok = 0,
       failed = 0;
     for (const key of SYNC_KEYS) {
       const raw = localStorage.getItem(key);
       if (raw === null) continue;
-      let value;
       try {
-        value = JSON.parse(raw);
-      } catch {
-        value = raw;
-      }
-      try {
-        await sbUpsert(key, value);
-        localStorage.setItem(`${key}__ts`, Date.now());
+        if (force) {
+          let value;
+          try {
+            value = JSON.parse(raw);
+          } catch {
+            value = raw;
+          }
+          const rows = await sbUpsert(key, value);
+          if (rows?.[0]) this._agree(key, raw, rows[0].updated_at);
+          localStorage.setItem(`${key}__ts`, Date.now().toString());
+          dequeueKey(key);
+        } else {
+          queuePush(key);
+          await this.push(key);
+          if (key in getPushQueue()) throw new Error('not saved');
+        }
         ok++;
       } catch (e) {
         console.warn('[VpcSync] pushAll failed for', key, e.message);
@@ -465,16 +558,23 @@ const VpcSync = {
   },
 
   async flushQueue() {
-    const q = getPushQueue();
-    const keys = Object.keys(q);
-    if (!keys.length) return;
+    const keys = Object.keys(getPushQueue());
     for (const key of keys) await this.push(key);
   },
 
-  async sync() {
-    const result = await this.pull();
-    await this.flushQueue();
-    return result;
+  // One sync at a time; a call while one runs shares its result.
+  sync() {
+    if (this._syncing) return this._syncing;
+    this._syncing = (async () => {
+      try {
+        const result = await this.pull();
+        await this.flushQueue();
+        return result;
+      } finally {
+        this._syncing = null;
+      }
+    })();
+    return this._syncing;
   },
 
   // ── UI ─────────────────────────────────────────────────────────────────────
@@ -530,7 +630,20 @@ document.addEventListener('DOMContentLoaded', async () => {
     _firstSyncDone();
   }
 
-  window.addEventListener('online', () => VpcSync.flushQueue());
+  // Back online: pull first (another device may have moved on), then push.
+  window.addEventListener('online', async () => {
+    const { pulled } = await VpcSync.sync();
+    if (pulled > 0 && typeof window.renderAll === 'function') window.renderAll();
+  });
+
+  // Another tab on this device saved or synced a key: redraw from storage so
+  // this tab never shows — or saves on top of — an out-of-date copy.
+  let _tabRefresh = null;
+  window.addEventListener('storage', (e) => {
+    if (!SYNC_KEYS.includes(e.key) || typeof window.renderAll !== 'function') return;
+    clearTimeout(_tabRefresh);
+    _tabRefresh = setTimeout(() => window.renderAll(), 150);
+  });
   window.addEventListener('offline', () => VpcSync._emit('offline', 'No connection'));
 
   // ── Auto-refresh: keep an open tab current without a manual reload ──────────
@@ -584,6 +697,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     // than the cloud, and overwrite the just-made edit — making new events,
     // tables, or edits vanish from the view until a manual refresh.
     _setItem(`${key}__ts`, Date.now().toString());
+    // Mark the key as changed on this device right away (survives a reload or
+    // going offline before the debounced push fires).
+    queuePush(key);
     clearTimeout(_syncTimers.get(key));
     _syncTimers.set(
       key,

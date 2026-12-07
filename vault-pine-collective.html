@@ -1370,7 +1370,7 @@
 
     <div class="card" style="margin-bottom:18px">
       <div class="card-title mb-14">Cloud Sync</div>
-      <div style="font-size:0.82rem;color:var(--text2);margin-bottom:14px">Your data auto-saves to Supabase on every change — no manual action needed. Use the button below only if you need to force a full upload (e.g. after importing a backup on a new device).</div>
+      <div style="font-size:0.82rem;color:var(--text2);margin-bottom:14px">Your data saves to the cloud on every change, and changes made on your other devices merge in automatically — no manual action needed. Force Push replaces the cloud copy with this device’s data, discarding anything only your other devices have; use it only to undo a bad sync.</div>
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <button class="btn-primary" id="push-all-btn" onclick="forcePushAll()">Force Push All to Cloud</button>
         <div id="bo-sync-status" class="subhead"></div>
@@ -4110,18 +4110,17 @@ function importBackup(file) {
     }
     if (!confirm('Restore this backup? It replaces your currently saved data across every page (orders, events & tables, expenses, content, production, growth, net worth & settings).')) return;
     if (isV4) {
-      // Restoring through localStorage.setItem stamps fresh sync timestamps
-      // (see the setItem hook in supabase-sync.js), so the restored data also
-      // pushes to the cloud instead of being clobbered by the next pull.
       Object.entries(d.stores).forEach(([k, v]) => {
         if (typeof v === 'string') localStorage.setItem(k, v);
       });
-      toast('Restored — reloading…');
-      // Restored stores span every page's modules; a reload re-reads them all.
-      // Waits past the sync layer's 800ms push debounce so uploads start
-      // before the reload; the fresh __ts stamps protect anything still
-      // in flight from being overwritten by the post-reload pull.
-      setTimeout(() => location.reload(), 1500);
+      toast('Restored — saving to the cloud…');
+      // A restore replaces the data everywhere, so it overwrites the cloud
+      // copy outright (force) instead of merging with it like everyday edits.
+      // Then reload: restored stores span every page's modules.
+      (async () => {
+        try { await window.VpcSync?.pushAll({ force: true }); }
+        finally { location.reload(); }
+      })();
       return;
     }
     // Legacy v3 backups: fixed field set covering only this page's stores.
@@ -4147,10 +4146,11 @@ function importBackup(file) {
 
 async function forcePushAll() {
   if (!window.VpcSync) { toast('Sync not available.'); return; }
+  if (!confirm('Replace the cloud copy with this device’s data? Changes that exist only on your other devices will be lost.')) return;
   const btn = document.getElementById('push-all-btn');
   if (btn) { btn.textContent = 'Pushing…'; btn.disabled = true; }
   try {
-    const { ok, failed } = await window.VpcSync.pushAll();
+    const { ok, failed } = await window.VpcSync.pushAll({ force: true });
     toast(failed === 0 ? `All data pushed to cloud (${ok} keys).` : `${ok} pushed, ${failed} failed — check connection.`);
   } finally {
     if (btn) { btn.textContent = 'Force Push All to Cloud'; btn.disabled = false; }

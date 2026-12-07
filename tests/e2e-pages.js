@@ -471,6 +471,205 @@ async function runProfile(browser, { name, viewport, mobile, seeded }) {
   return failures;
 }
 
+// ── Fake Supabase (app_data REST) shared by the sync tests ─────────────────
+// Models the parts of PostgREST the sync layer uses, against one in-Node
+// `cloud` object so several browser contexts (= devices) share it:
+//   GET    app_data?key=eq.K | key=in.(…)   → matching rows
+//   POST   insert; 409 if the row exists, unless Prefer: merge-duplicates
+//   PATCH  app_data?key=eq.K&updated_at=eq.V → [row] if V still matches, else []
+// updated_at is stored exactly as the client sent it, as the real table does.
+async function installFakeSupabase(ctx, cloud, { getDelay = 0, onWrite = () => {} } = {}) {
+  const SUPA = 'https://cqvnspbdfmgwcutezmqe.supabase.co';
+  const json = (route, status, body) =>
+    route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+  await ctx.route(
+    (u) => u.href.startsWith(SUPA),
+    async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (url.pathname.startsWith('/auth/v1/')) return json(route, 200, {});
+      if (!url.pathname.endsWith('/rest/v1/app_data')) return json(route, 200, []);
+      const keyF = url.searchParams.get('key') || '';
+      const want = keyF.startsWith('eq.')
+        ? [keyF.slice(3)]
+        : keyF.startsWith('in.(')
+          ? keyF
+              .slice(4, -1)
+              .split(',')
+              .map((k) => k.replace(/^"|"$/g, ''))
+          : null;
+      const row = (key) => ({ key, value: cloud[key].value, updated_at: cloud[key].updated_at });
+      const method = req.method();
+      if (method === 'GET') {
+        // Snapshot first, then stall — a slow pull lands carrying old data.
+        const rows = Object.keys(cloud)
+          .filter((k) => !want || want.includes(k))
+          .map(row);
+        if (getDelay) await new Promise((r) => setTimeout(r, getDelay));
+        return json(route, 200, rows);
+      }
+      const rec = JSON.parse(req.postData() || '{}');
+      if (method === 'POST') {
+        const upsert = /merge-duplicates/.test(req.headers()['prefer'] || '');
+        if (cloud[rec.key] && !upsert) return json(route, 409, { code: '23505' });
+        cloud[rec.key] = { value: rec.value, updated_at: rec.updated_at };
+        onWrite(rec.key, rec.value);
+        return json(route, 201, [row(rec.key)]);
+      }
+      if (method === 'PATCH') {
+        const key = want && want[0];
+        const verF = url.searchParams.get('updated_at') || '';
+        if (!key || !cloud[key] || (verF && verF.slice(3) !== cloud[key].updated_at))
+          return json(route, 200, []);
+        cloud[key] = { value: rec.value, updated_at: rec.updated_at };
+        onWrite(key, rec.value);
+        return json(route, 200, [row(key)]);
+      }
+      return json(route, 200, []);
+    }
+  );
+  await ctx.addInitScript(() => {
+    localStorage.setItem(
+      'vpc_auth_session',
+      JSON.stringify({
+        access_token: 'test-token',
+        refresh_token: 'test-refresh',
+        expires_at: Date.now() + 86400000,
+        user: { id: 'test-user', email: 'test@example.com' },
+      })
+    );
+  });
+}
+
+// Two devices, one account: edits made on each before they sync must ALL
+// survive on both devices and in the cloud — adds, a delete, an edit made
+// offline, and a device whose clock runs ahead. Uses the card inventory key
+// through the page's own localStorage, the same path every page saves by.
+async function runMultiDeviceSyncTest(browser) {
+  const failures = [];
+  const KEY = 'vpc_card_inventory_v1';
+  const item = (id, name) => ({ id, name, cat: 'singles', qty: 1, cost: 1, value: 2, notes: '' });
+  const cloud = {
+    [KEY]: {
+      value: [item('x', 'Shared card'), item('y', 'Second card')],
+      updated_at: '2026-01-01T00:00:00.000Z',
+    },
+  };
+  const open = async (clockAheadMs = 0) => {
+    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    await installFakeSupabase(ctx, cloud);
+    if (clockAheadMs)
+      await ctx.addInitScript((ms) => {
+        const RealDate = Date;
+        const now = () => RealDate.now() + ms;
+        // eslint-disable-next-line no-global-assign
+        Date = class extends RealDate {
+          constructor(...a) {
+            a.length ? super(...a) : super(now());
+          }
+          static now() {
+            return now();
+          }
+        };
+      }, clockAheadMs);
+    const pg = await ctx.newPage();
+    pg.on('pageerror', (e) => failures.push(`[multi-device] pageerror: ${e.message}`));
+    await pg.goto(BASE + 'inventory.html', { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await pg.evaluate(() => window.VpcSync && VpcSync.ready);
+    return { ctx, pg };
+  };
+  const names = async (pg) =>
+    pg.evaluate(
+      (k) =>
+        JSON.parse(localStorage.getItem(k) || '[]')
+          .map((i) => i.id)
+          .sort(),
+      KEY
+    );
+  const edit = (pg, fn) =>
+    pg.evaluate(
+      ([k, src]) => {
+        const arr = JSON.parse(localStorage.getItem(k) || '[]');
+        localStorage.setItem(k, JSON.stringify(new Function('arr', src)(arr)));
+      },
+      [KEY, fn]
+    );
+  const settle = (ms = 1200) => new Promise((r) => setTimeout(r, ms));
+  const sync = (pg) => pg.evaluate(() => VpcSync.sync());
+  const expectAll = async (label, want, devices) => {
+    const cloudIds = cloud[KEY].value.map((i) => i.id).sort();
+    if (JSON.stringify(cloudIds) !== JSON.stringify(want))
+      failures.push(`[multi-device] ${label}: cloud has ${cloudIds}, want ${want}`);
+    for (const [n, d] of Object.entries(devices)) {
+      const got = await names(d.pg);
+      if (JSON.stringify(got) !== JSON.stringify(want))
+        failures.push(`[multi-device] ${label}: device ${n} has ${got}, want ${want}`);
+    }
+  };
+
+  // B's clock runs 10 minutes ahead of A's.
+  const A = await open();
+  const B = await open(10 * 60 * 1000);
+
+  // 1. Both add a card before either has synced the other's change.
+  await edit(A.pg, `return [...arr, ${JSON.stringify(item('a', 'From A'))}]`);
+  await edit(B.pg, `return [...arr, ${JSON.stringify(item('b', 'From B'))}]`);
+  await settle();
+  await sync(A.pg);
+  await sync(B.pg);
+  await sync(A.pg);
+  await expectAll('concurrent adds', ['a', 'b', 'x', 'y'], { A, B });
+
+  // 2. A (slow clock) edits a card; B (fast clock) must still pick it up.
+  await edit(A.pg, `return arr.map(i => i.id === 'y' ? { ...i, name: 'Renamed on A' } : i)`);
+  await settle();
+  await sync(B.pg);
+  const bY = await B.pg.evaluate(
+    (k) => (JSON.parse(localStorage.getItem(k) || '[]').find((i) => i.id === 'y') || {}).name,
+    KEY
+  );
+  if (bY !== 'Renamed on A')
+    failures.push(`[multi-device] clock skew: device B shows "${bY}" for y, want "Renamed on A"`);
+
+  // 3. B goes offline and adds a card; meanwhile A deletes x. Back online,
+  //    B's offline card must survive and x must stay deleted.
+  await B.ctx.setOffline(true);
+  await edit(B.pg, `return [...arr, ${JSON.stringify(item('c', 'Offline on B'))}]`);
+  await edit(A.pg, `return arr.filter(i => i.id !== 'x')`);
+  await settle();
+  await B.ctx.setOffline(false);
+  await B.pg.evaluate(() => window.dispatchEvent(new Event('online')));
+  await settle();
+  await sync(B.pg);
+  await sync(A.pg);
+  await expectAll('offline edit + delete', ['a', 'b', 'c', 'y'], { A, B });
+
+  await A.ctx.close();
+  await B.ctx.close();
+
+  // 4. A brand-new device starts with the built-in order history (stamped as
+  //    starter data). The account's real orders must replace it locally, and
+  //    the starter copy must never be pushed over the cloud.
+  const realOrders = [
+    { id: 'real1', date: '2026-11-01', customer: 'Real', salePrice: 50, cogs: 10 },
+  ];
+  cloud.vp_orders_v2 = { value: realOrders, updated_at: '2026-11-01T00:00:00.000Z' };
+  const C = await open();
+  await C.pg.goto(BASE + 'vault-pine-collective.html', { waitUntil: 'domcontentloaded' });
+  await C.pg.evaluate(() => window.VpcSync && VpcSync.ready);
+  await settle();
+  const cOrders = await C.pg.evaluate(() =>
+    JSON.parse(localStorage.getItem('vp_orders_v2') || '[]').map((o) => o.id)
+  );
+  if (JSON.stringify(cOrders) !== '["real1"]')
+    failures.push(`[multi-device] new device: local orders ${cOrders}, want real1 only`);
+  const cloudOrders = cloud.vp_orders_v2.value.map((o) => o.id);
+  if (JSON.stringify(cloudOrders) !== '["real1"]')
+    failures.push(`[multi-device] new device overwrote cloud orders: ${cloudOrders}`);
+  await C.ctx.close();
+  return failures;
+}
+
 // Regression: logging an inventory value while the initial cloud pull is still
 // in flight must NOT be lost. The pull is mocked to be slow and to carry the
 // pre-save cloud state; the just-logged value has to survive the landing pull
@@ -478,7 +677,6 @@ async function runProfile(browser, { name, viewport, mobile, seeded }) {
 // that made "I logged a value and it didn't save" happen.
 async function runSyncRaceTest(browser) {
   const failures = [];
-  const SUPA = 'https://cqvnspbdfmgwcutezmqe.supabase.co';
   const today = new Date().toLocaleDateString('en-CA');
   // Cloud already holds a DIFFERENT snapshot for today, so a naive pull would
   // stomp the local edit back to $800.
@@ -504,50 +702,11 @@ async function runSyncRaceTest(browser) {
   let pushedSnapshots = null;
 
   const ctx = await browser.newContext({ serviceWorkers: 'block' });
-  await ctx.route(
-    (u) => u.href.startsWith(SUPA),
-    async (route) => {
-      const req = route.request();
-      if (req.url().includes('/auth/v1/'))
-        return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
-      if (req.url().includes('/rest/v1/app_data')) {
-        if (req.method() === 'GET') {
-          // Snapshot the payload NOW (pre-save), then stall — the pull must land
-          // carrying stale cloud data, exactly as a slow mobile pull would.
-          const body = JSON.stringify(
-            Object.entries(cloud).map(([key, v]) => ({
-              key,
-              value: v.value,
-              updated_at: v.updated_at,
-            }))
-          );
-          await new Promise((r) => setTimeout(r, 1200));
-          return route.fulfill({ status: 200, contentType: 'application/json', body });
-        }
-        if (req.method() === 'POST') {
-          const rec = JSON.parse(req.postData() || '{}');
-          cloud[rec.key] = { value: rec.value, updated_at: rec.updated_at };
-          if (rec.key === 'vpc_inv_snapshots_v1') pushedSnapshots = rec.value;
-          return route.fulfill({
-            status: 200,
-            contentType: 'application/json',
-            body: JSON.stringify([rec]),
-          });
-        }
-      }
-      return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
-    }
-  );
-  await ctx.addInitScript(() => {
-    localStorage.setItem(
-      'vpc_auth_session',
-      JSON.stringify({
-        access_token: 'test-token',
-        refresh_token: 'test-refresh',
-        expires_at: Date.now() + 86400000,
-        user: { id: 'test-user', email: 'test@example.com' },
-      })
-    );
+  await installFakeSupabase(ctx, cloud, {
+    getDelay: 1200,
+    onWrite: (key, value) => {
+      if (key === 'vpc_inv_snapshots_v1') pushedSnapshots = value;
+    },
   });
 
   const errs = [];
@@ -605,6 +764,12 @@ async function runSyncRaceTest(browser) {
     console.log(`${failures.length ? '✗' : '✓'} ${profile.name} (${failures.length} failure(s))`);
     allFailures = allFailures.concat(failures);
   }
+
+  const multiFailures = await runMultiDeviceSyncTest(browser);
+  console.log(
+    `${multiFailures.length ? '✗' : '✓'} multi-device-sync (${multiFailures.length} failure(s))`
+  );
+  allFailures = allFailures.concat(multiFailures);
 
   const raceFailures = await runSyncRaceTest(browser);
   console.log(
