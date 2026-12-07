@@ -79,6 +79,8 @@
     jetTagChars: 'vp_jt_chars_v1',
     pinInventory: 'vp_pin_inventory_v1',
     pinChars: 'vp_pin_chars_v1',
+    jetTagRestocks: 'vp_jettags_restock_v1',
+    pinRestocks: 'vp_pins_restock_v1',
     // Custom product categories (user-created from the Sales Hub). All four
     // stores are FIXED keys with per-record catId tags, so the cloud-sync
     // key list never has to change no matter how many categories exist.
@@ -193,6 +195,36 @@
     } catch (e) {
       return [];
     }
+  };
+
+  // ── Jet Tag / Pin unit cost ────────────────────────
+  // The original orders, before restocks were tracked: units bought, total
+  // paid. Every later batch (a restock, or a newly added character) adds its
+  // own units and cost; a batch saved without a cost counts at the original
+  // per-unit price. The weighted average over all batches is the per-unit
+  // cost the Sales Hub charges as COGS — one rule, so Home, Analytics and
+  // Events show the same profit as the Sales Hub.
+  const PRODUCT_BASE = Object.freeze({
+    jt: Object.freeze({ units: 150, cost: 112 }),
+    pin: Object.freeze({ units: 240, cost: 228 }),
+  });
+  const productAvgCost = (kind, store = localStorage) => {
+    const base = PRODUCT_BASE[kind];
+    if (!base) return 0;
+    const per = base.cost / base.units;
+    const batch = (qty, cost) =>
+      typeof cost === 'number' && !isNaN(cost) ? cost : (+qty || 0) * per;
+    const chars = readArr(store, kind === 'jt' ? KEYS.jetTagChars : KEYS.pinChars);
+    const restocks = readArr(store, kind === 'jt' ? KEYS.jetTagRestocks : KEYS.pinRestocks);
+    const units =
+      base.units +
+      chars.reduce((s, c) => s + (+c.purchased || 0), 0) +
+      restocks.reduce((s, r) => s + (+r.qty || 0), 0);
+    const cost =
+      base.cost +
+      chars.reduce((s, c) => s + batch(c.purchased, c.cost), 0) +
+      restocks.reduce((s, r) => s + batch(r.qty, r.cost), 0);
+    return units > 0 ? cost / units : per;
   };
 
   const customCategories = (store = localStorage) => readArr(store, KEYS.categories);
@@ -1302,6 +1334,8 @@
     migrateEventStores,
     customCategories,
     customCatTotals,
+    PRODUCT_BASE,
+    productAvgCost,
     salesInPeriod,
     deepEqual,
     merge3,

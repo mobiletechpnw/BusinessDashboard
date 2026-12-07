@@ -830,9 +830,15 @@ function deleteRec(id) {
 function logRecurring(id) {
   const r = getRec().find(x => x.id === id);
   if (!r) return;
-  const dueDay = String(r.day || 1).padStart(2,'0');
-  const date = `${viewYear}-${String(viewMonth+1).padStart(2,'0')}-${dueDay}`;
+  // A bill due on the 29th–31st lands on the month's last day in a shorter
+  // month (Feb 31 isn't a date — it used to show up as March 3).
+  const lastDay = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const dueDay = String(Math.min(Math.max(1, +r.day || 1), lastDay)).padStart(2,'0');
+  const prefix = `${viewYear}-${String(viewMonth+1).padStart(2,'0')}`;
+  const date = `${prefix}-${dueDay}`;
   const arr = getExp();
+  const already = arr.some(e => e.notes === 'recurring' && e.description === r.name && (e.date || '').startsWith(prefix));
+  if (already && !confirm(`${r.name} is already logged for ${MONTH_NAMES[viewMonth]}. Log it again?`)) return;
   arr.push({ id: uid(), description: r.name, amount: r.amount, category: r.category, date, notes: 'recurring' });
   saveExp(arr);
   renderAll();

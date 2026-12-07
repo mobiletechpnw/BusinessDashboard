@@ -4204,7 +4204,7 @@ const JT_INVENTORY = [
 ];
 
 const JT_TOTAL_PURCHASED = JT_INVENTORY.reduce((s,c) => s + c.purchased, 0); // 150
-const JT_TOTAL_COST      = 112;
+const JT_TOTAL_COST      = VPCUtil.PRODUCT_BASE.jt.cost; // $112, original order
 const JT_COST_PER_TAG    = JT_TOTAL_COST / JT_TOTAL_PURCHASED; // ~$0.75, original order
 const JT_SELL_PRICE      = 5.00;
 
@@ -4260,10 +4260,8 @@ function jtTotalCost() {
 }
 
 // Weighted average cost across every batch — the per-tag cost used for COGS.
-function jtAvgCost() {
-  const eff = jtTotalEffective();
-  return eff > 0 ? jtTotalCost() / eff : JT_COST_PER_TAG;
-}
+// Shared with Home, Analytics and Events through VPCUtil.productAvgCost.
+function jtAvgCost() { return VPCUtil.productAvgCost('jt'); }
 
 function jtTotals() {
   const sales = getJtSales();
@@ -4271,7 +4269,7 @@ function jtTotals() {
   sales.forEach(s => { revenue += s.revenue || 0; qty += s.qty || 0; });
   const totalEffective = jtTotalEffective();
   const totalCost = jtTotalCost();
-  const avgCost   = totalEffective > 0 ? totalCost / totalEffective : JT_COST_PER_TAG;
+  const avgCost   = jtAvgCost();
   const cogs   = qty * avgCost;
   const profit = revenue - cogs;
   const remaining = totalEffective - qty;
@@ -4755,7 +4753,7 @@ const PIN_INVENTORY = [
 ];
 
 const PIN_TOTAL_PURCHASED = PIN_INVENTORY.reduce((s,c) => s + c.purchased, 0); // 240
-const PIN_TOTAL_COST      = 228;
+const PIN_TOTAL_COST      = VPCUtil.PRODUCT_BASE.pin.cost; // $228, original order
 const PIN_COST_PER_PIN    = PIN_TOTAL_COST / PIN_TOTAL_PURCHASED; // $0.95
 
 function getPinSales()        { return JSON.parse(localStorage.getItem(PIN_KEY) || '[]'); }
@@ -4805,10 +4803,8 @@ function pinTotalCost() {
 }
 
 // Weighted average cost across every batch — the per-pin cost used for COGS.
-function pinAvgCost() {
-  const eff = pinTotalEffective();
-  return eff > 0 ? pinTotalCost() / eff : PIN_COST_PER_PIN;
-}
+// Shared with Home, Analytics and Events through VPCUtil.productAvgCost.
+function pinAvgCost() { return VPCUtil.productAvgCost('pin'); }
 
 function pinTotals() {
   const sales = getPinSales();
@@ -4816,7 +4812,7 @@ function pinTotals() {
   sales.forEach(s => { revenue += s.revenue || 0; qty += s.qty || 0; });
   const totalEffective = pinTotalEffective();
   const totalCost = pinTotalCost();
-  const avgCost   = totalEffective > 0 ? totalCost / totalEffective : PIN_COST_PER_PIN;
+  const avgCost   = pinAvgCost();
   const cogs    = qty * avgCost;
   const profit  = revenue - cogs;
   const remaining = totalEffective - qty;

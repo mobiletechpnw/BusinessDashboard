@@ -537,13 +537,20 @@ const { esc, fmtDate, fmtMoney, money, sumMoney, todayStr } = VPCUtil;
 const qtyLabel = q => q == null || q === '' ? '' : (+q === 0.5 ? '½ table' : `${q} table${+q === 1 ? '' : 's'}`);
 
 // ── STATS ────────────────────────────────────────────
+// Tables, not bookings: a booking can claim 2 tables, or half of one. A
+// booking without a claimed count is one table.
+function tableCount(entries) {
+  return entries.reduce((s, t) => s + (t.qty != null && +t.qty > 0 ? +t.qty : 1), 0);
+}
+function fmtTableCount(n) { return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, ''); }
+
 function renderStats() {
   const tbls  = getTables();
   const paid  = sumMoney(tbls.filter(t => t.paid),  t => t.price);
   const owed  = sumMoney(tbls.filter(t => !t.paid), t => t.price);
   document.getElementById('st-events').textContent      = getEvents().length;
   document.getElementById('st-vendors').textContent     = getVendors().length;
-  document.getElementById('st-booked').textContent      = tbls.length;
+  document.getElementById('st-booked').textContent      = fmtTableCount(tableCount(tbls));
   document.getElementById('st-collected').textContent   = fmtMoney(paid);
   document.getElementById('st-outstanding').textContent = fmtMoney(owed);
 }
@@ -1175,9 +1182,11 @@ function renderROI() {
   // Weighted-average unit cost per custom category, for per-event COGS.
   const catAvgCost = {};
   VPCUtil.customCatTotals().forEach(t => { catAvgCost[t.cat.id] = t.avgCost; });
+  // A cost set on Analytics wins; otherwise the Sales Hub's calculated cost.
   const costs   = JSON.parse(localStorage.getItem(VPCUtil.KEYS.costs) || '{}');
-  const jtCost  = costs.jettag ?? 0.862;
-  const pinCost = costs.pin    ?? 0.95;
+  const override = (v, legacyDefault) => (typeof v === 'number' && v > 0 && v !== legacyDefault ? v : null);
+  const jtCost  = override(costs.jettag, 0.862) ?? VPCUtil.productAvgCost('jt');
+  const pinCost = override(costs.pin, 0.95) ?? VPCUtil.productAvgCost('pin');
 
   // ROI only counts Vault & Pine's own table; other vendors are friends' tables
   const ownVendor   = vendors.find(v => /vault/i.test(v.name));
@@ -1200,11 +1209,11 @@ function renderROI() {
     // Show cost: Vault & Pine's own table(s), not friend tables. A show not
     // booked as a table (pop-up, entry fee) uses the event's booth cost.
     const evTables   = tables.filter(t => t.eventId === ev.id && (ownVendorId ? t.vendorId === ownVendorId : true));
-    const tableCount = evTables.length;
-    const tableCost  = tableCount
+    const tables_n   = tableCount(evTables);
+    const tableCost  = evTables.length
       ? evTables.reduce((s, t) => s + (+t.price || 0), 0)
       : (+ev.boothCost || 0);
-    const costLabel  = tableCount ? `Table Cost · ${tableCount} table${tableCount > 1 ? 's' : ''}` : 'Booth Cost';
+    const costLabel  = evTables.length ? `Table Cost · ${fmtTableCount(tables_n)} table${tables_n === 1 ? '' : 's'}` : 'Booth Cost';
 
     // Sales on any day of the show (start → end; one day when no end date)
     const d0 = evStart(ev), d1 = ev.end && ev.end > d0 ? ev.end : d0;

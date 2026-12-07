@@ -509,3 +509,14 @@ test('merge3: duplicate ids fall back to merging by value instead of dropping re
   ];
   assert.deepStrictEqual(U.merge3([], dup, [{ id: 2 }]), [{ id: 2 }, ...dup]);
 });
+
+test('productAvgCost: original order alone, then weighted with later batches', () => {
+  assert.strictEqual(U.productAvgCost('jt', fakeStore({})), 112 / 150);
+  assert.strictEqual(U.productAvgCost('pin', fakeStore({})), 228 / 240);
+  const store = fakeStore({
+    [U.KEYS.jetTagRestocks]: [{ charId: 'pikachu', qty: 50, cost: 60 }],
+    [U.KEYS.jetTagChars]: [{ id: 'eevee', purchased: 10 }], // no cost → original price
+  });
+  const want = (112 + 60 + 10 * (112 / 150)) / (150 + 50 + 10);
+  assert.ok(Math.abs(U.productAvgCost('jt', store) - want) < 1e-12);
+});
