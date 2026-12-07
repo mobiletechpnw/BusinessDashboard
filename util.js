@@ -824,6 +824,93 @@
     return { revenue: sumMoney(amounts), count: amounts.length };
   };
   const dateOf = (x) => String((x && x.date) || '');
+  // ── Cloud sync: three-way merge ────────────────────
+  // Every synced key holds one JSON value (usually a list of records). When two
+  // devices both change a key before syncing, the cloud copy and this device's
+  // copy have each moved on from `base`, the last version both agreed on.
+  // merge3 keeps both sets of changes instead of letting one copy replace the
+  // other:
+  //   - a side that did not change since base takes the other side's version;
+  //   - lists of records with unique ids merge record by record — an add on
+  //     either side is kept, a delete on either side sticks (unless the other
+  //     side edited that record), and a record both sides edited merges field
+  //     by field;
+  //   - plain objects merge key by key, the same way;
+  //   - anything both sides changed to different values keeps `local`.
+  // `base` may be undefined (never synced): then nothing counts as deleted and
+  // both sides' records are kept.
+  const deepEqual = (a, b) => {
+    if (a === b) return true;
+    if (typeof a !== typeof b || a === null || b === null || typeof a !== 'object') return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => deepEqual(x, b[i]));
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && deepEqual(a[k], b[k]));
+  };
+  const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  // A list whose items are all objects with a unique, non-empty id.
+  const idList = (v) => {
+    if (!Array.isArray(v)) return false;
+    const seen = new Set();
+    for (const x of v) {
+      if (!isPlainObj(x) || x.id == null || x.id === '' || seen.has(String(x.id))) return false;
+      seen.add(String(x.id));
+    }
+    return true;
+  };
+  const merge3 = (base, local, cloud) => {
+    if (deepEqual(local, cloud)) return local;
+    if (base !== undefined && deepEqual(base, local)) return cloud;
+    if (base !== undefined && deepEqual(base, cloud)) return local;
+    if (local === undefined)
+      return base !== undefined && deepEqual(base, cloud) ? undefined : cloud;
+    if (cloud === undefined)
+      return base !== undefined && deepEqual(base, local) ? undefined : local;
+
+    const baseOk = base === undefined || base === null;
+    if (idList(local) && idList(cloud) && (baseOk || idList(base))) {
+      const byId = (arr) => new Map((arr || []).map((x) => [String(x.id), x]));
+      const b = byId(Array.isArray(base) ? base : []);
+      const l = byId(local);
+      const c = byId(cloud);
+      const out = [];
+      // Cloud order first, then records only this device has, in local order.
+      const order = [...c.keys(), ...[...l.keys()].filter((id) => !c.has(id))];
+      for (const id of order) {
+        const m = merge3(b.get(id), l.get(id), c.get(id));
+        if (m !== undefined) out.push(m);
+      }
+      return out;
+    }
+    if (Array.isArray(local) && Array.isArray(cloud)) {
+      // A list without ids: keep cloud's items except ones this device removed,
+      // then add this device's new items. Items compare by value.
+      const key = (x) => JSON.stringify(x);
+      const inBase = new Set((Array.isArray(base) ? base : []).map(key));
+      const inLocal = new Set(local.map(key));
+      const inCloud = new Set(cloud.map(key));
+      return [
+        ...cloud.filter((x) => inLocal.has(key(x)) || !inBase.has(key(x))),
+        ...local.filter((x) => !inCloud.has(key(x)) && !inBase.has(key(x))),
+      ];
+    }
+    if (isPlainObj(local) && isPlainObj(cloud) && (baseOk || isPlainObj(base))) {
+      const b = isPlainObj(base) ? base : {};
+      const out = {};
+      for (const k of new Set([...Object.keys(cloud), ...Object.keys(local)])) {
+        const m = merge3(
+          Object.hasOwn(b, k) ? b[k] : undefined,
+          Object.hasOwn(local, k) ? local[k] : undefined,
+          Object.hasOwn(cloud, k) ? cloud[k] : undefined
+        );
+        if (m !== undefined) out[k] = m;
+      }
+      return out;
+    }
+    return local;
+  };
+
   const salesInPeriod = (prefix = '', store = localStorage) =>
     saleAmounts(store, (x) => dateOf(x).startsWith(prefix));
   // The same sales between two 'YYYY-MM-DD' dates, inclusive — for "this
@@ -1216,6 +1303,8 @@
     customCategories,
     customCatTotals,
     salesInPeriod,
+    deepEqual,
+    merge3,
     salesBetween,
     addDays,
     daysBetween,

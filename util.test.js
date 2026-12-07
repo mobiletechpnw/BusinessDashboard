@@ -429,3 +429,83 @@ test('line charts split at gaps, mark points and label about six columns', () =>
   const labels = [...html.matchAll(/<span style="left:[\d.]+%">(L\d+)<\/span>/g)].map((m) => m[1]);
   assert.deepStrictEqual(labels, ['L0', 'L2', 'L4', 'L6', 'L8', 'L11']);
 });
+
+test('merge3: an unchanged side takes the other side', () => {
+  const base = [{ id: 'a', n: 1 }];
+  const changed = [{ id: 'a', n: 2 }];
+  assert.deepStrictEqual(U.merge3(base, base, changed), changed);
+  assert.deepStrictEqual(U.merge3(base, changed, base), changed);
+});
+
+test('merge3: adds from both devices are kept, records merge field by field', () => {
+  const base = [{ id: 'x', name: 'X', qty: 1 }];
+  const local = [
+    { id: 'x', name: 'X', qty: 5 },
+    { id: 'a', name: 'From A' },
+  ];
+  const cloud = [
+    { id: 'x', name: 'X renamed', qty: 1 },
+    { id: 'b', name: 'From B' },
+  ];
+  assert.deepStrictEqual(U.merge3(base, local, cloud), [
+    { id: 'x', name: 'X renamed', qty: 5 },
+    { id: 'b', name: 'From B' },
+    { id: 'a', name: 'From A' },
+  ]);
+});
+
+test('merge3: deletes stick, unless the other side edited the record', () => {
+  const base = [
+    { id: 'x', v: 1 },
+    { id: 'y', v: 1 },
+  ];
+  // local deleted x; cloud left x alone and edited y
+  assert.deepStrictEqual(U.merge3(base, [{ id: 'y', v: 1 }], [base[0], { id: 'y', v: 2 }]), [
+    { id: 'y', v: 2 },
+  ]);
+  // local deleted x, but cloud edited x → the edit survives
+  assert.deepStrictEqual(U.merge3(base, [base[1]], [{ id: 'x', v: 9 }, base[1]]), [
+    { id: 'x', v: 9 },
+    { id: 'y', v: 1 },
+  ]);
+});
+
+test('merge3: never synced (no base) keeps both sides, nothing counts as deleted', () => {
+  assert.deepStrictEqual(U.merge3(undefined, [{ id: 'a' }], [{ id: 'b' }]), [
+    { id: 'b' },
+    { id: 'a' },
+  ]);
+});
+
+test('merge3: objects merge key by key; a true clash keeps local', () => {
+  const base = { goal: 1000, handle: '@vp', snapshots: [{ id: 's1', f: 10 }] };
+  const local = {
+    goal: 1500,
+    handle: '@vp',
+    snapshots: [
+      { id: 's1', f: 10 },
+      { id: 's2', f: 12 },
+    ],
+  };
+  const cloud = { goal: 1200, handle: '@vaultpine', snapshots: [{ id: 's1', f: 10 }] };
+  assert.deepStrictEqual(U.merge3(base, local, cloud), {
+    goal: 1500,
+    handle: '@vaultpine',
+    snapshots: [
+      { id: 's1', f: 10 },
+      { id: 's2', f: 12 },
+    ],
+  });
+});
+
+test('merge3: lists without ids merge by value', () => {
+  assert.deepStrictEqual(U.merge3(['a', 'b'], ['a', 'b', 'c'], ['b', 'd']), ['b', 'd', 'c']);
+});
+
+test('merge3: duplicate ids fall back to merging by value instead of dropping records', () => {
+  const dup = [
+    { id: 1, v: 'one' },
+    { id: 1, v: 'two' },
+  ];
+  assert.deepStrictEqual(U.merge3([], dup, [{ id: 2 }]), [{ id: 2 }, ...dup]);
+});
