@@ -61,7 +61,7 @@
   /* ── Day group (month tab) ── */
   .day-group { margin-bottom: 20px; }
   .day-header { font-size: 0.75rem; font-weight: 600; color: var(--text2); padding: 0 0 6px; border-bottom: 1px solid var(--border); margin-bottom: 8px; display: flex; justify-content: space-between; }
-  .expense-row { display: flex; align-items: center; gap: 14px; padding: 11px 14px; border-radius: 8px; transition: background 0.12s; cursor: default; }
+  .expense-row { display: flex; align-items: center; gap: 14px; padding: 11px 14px; border-radius: 8px; transition: background 0.12s; cursor: pointer; }
   .expense-row:hover { background: var(--surface); }
   .cat-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
   .cat-icon { width: 34px; height: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0; }
@@ -69,11 +69,8 @@
   .exp-name { font-size: 0.88rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .exp-meta { font-size: 0.75rem; color: var(--text2); margin-top: 2px; }
   .exp-amount { font-size: 0.95rem; font-weight: 600; white-space: nowrap; }
-  .exp-actions { display: flex; gap: 4px; opacity: 0; transition: opacity 0.15s; }
-  .expense-row:hover .exp-actions { opacity: 1; }
   .act-btn { background: var(--surface2); border: 1px solid var(--border); color: var(--text2); width: 26px; height: 26px; border-radius: 999px; font-size: 0.75rem; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: all 0.12s; }
   .act-btn:hover { border-color: var(--accent); color: var(--text); }
-  .act-btn.del:hover { border-color: var(--red); color: var(--red); }
 
   /* ── Breakdown tab ── */
   .cat-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
@@ -85,7 +82,7 @@
   .cat-pct { min-width: 44px; text-align: right; font-size: 0.75rem; color: var(--text2); }
 
   /* ── Recurring tab ── */
-  .rec-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 8px; transition: background 0.12s; }
+  .rec-row { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 8px; transition: background 0.12s; cursor: pointer; }
   .rec-row:hover { background: var(--surface2); }
   .rec-info { flex: 1; }
   .rec-name { font-size: 0.88rem; font-weight: 600; }
@@ -516,17 +513,13 @@ function renderEntries() {
     const rows = items.map(e => {
       const c = catMap[e.category] || { icon:'box', color:'var(--label-3)' };
       return `
-        <div class="expense-row">
+        <div class="expense-row" data-id="${e.id}" tabindex="0" onclick="openModal('${e.id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openModal('${e.id}')">
           <div class="cat-icon" style="background:color-mix(in srgb, ${c.color} 13%, transparent);color:${c.color}">${VPCUtil.icon(c.icon)}</div>
           <div class="exp-desc">
             <div class="exp-name">${VPCUtil.esc(e.description || e.category)}</div>
             <div class="exp-meta">${VPCUtil.esc(e.category)}${e.notes ? ' · ' + VPCUtil.esc(e.notes) : ''}</div>
           </div>
           <div class="exp-amount is-red">${fmt(e.amount)}</div>
-          <div class="exp-actions">
-            <button class="act-btn" onclick="openModal('${e.id}')" title="Edit"><svg class="vpc-ico" aria-hidden="true"><use href="icons.svg#pencil"/></svg></button>
-            <button class="act-btn del" onclick="deleteExp('${e.id}')" title="Delete"><svg class="vpc-ico" aria-hidden="true"><use href="icons.svg#trash"/></svg></button>
-          </div>
         </div>`;
     }).join('');
 
@@ -655,7 +648,7 @@ function renderRecurring() {
     const dueLabel = isToday ? 'Due today' : isPast ? `Due on ${dueDay}${ordinal(dueDay)} (past)` : `Due ${dueDay}${ordinal(dueDay)}`;
 
     return `
-      <div class="rec-row">
+      <div class="rec-row" data-id="${r.id}" tabindex="0" onclick="if(!event.target.closest('button'))openRecModal('${r.id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openRecModal('${r.id}')">
         <div class="cat-icon" style="background:color-mix(in srgb, ${c.color} 13%, transparent);color:${c.color}">${VPCUtil.icon(c.icon)}</div>
         <div class="rec-info">
           <div class="rec-name">${VPCUtil.esc(r.name)}</div>
@@ -663,8 +656,6 @@ function renderRecurring() {
         </div>
         <div class="rec-amount">${fmt(r.amount)}/${freqShort(r.frequency)}</div>
         <div class="rec-actions">
-          <button class="act-btn" onclick="openRecModal('${r.id}')" title="Edit"><svg class="vpc-ico" aria-hidden="true"><use href="icons.svg#pencil"/></svg></button>
-          <button class="act-btn del" onclick="deleteRec('${r.id}')" title="Remove"><svg class="vpc-ico" aria-hidden="true"><use href="icons.svg#trash"/></svg></button>
           <button class="act-btn" onclick="logRecurring('${r.id}')" title="Log to this month" style="font-size:0.75rem">＋Log</button>
         </div>
       </div>`;
@@ -763,6 +754,31 @@ function saveExpense() {
   renderAll();
   toast(editExpId ? 'Expense updated.' : 'Expense logged!');
 }
+
+// Duplicate: Add Expense filled from this one (category, description,
+// amount), dated today. Nothing is saved until Save.
+function duplicateExp(id) {
+  const e = getExp().find(x => x.id === id);
+  if (!e) return;
+  openModal();
+  buildCatPills(e.category || 'Other');
+  $('exp-desc').value   = e.description || '';
+  $('exp-amount').value = e.amount || '';
+}
+
+// Row menus (vpcRowMenu): an expense can be edited, duplicated or deleted;
+// a recurring expense edited or removed (its ＋Log stays on the row).
+document.addEventListener('DOMContentLoaded', () => {
+  vpcRowMenu($('entries-list'), '.expense-row[data-id]', row => vpcRowActions('Expense', {
+    edit: () => openModal(row.dataset.id),
+    duplicate: () => duplicateExp(row.dataset.id),
+    remove: () => deleteExp(row.dataset.id),
+  }));
+  vpcRowMenu($('rec-list'), '.rec-row[data-id]', row => vpcRowActions('Recurring expense', {
+    edit: () => openRecModal(row.dataset.id),
+    remove: () => deleteRec(row.dataset.id), removeLabel: 'Remove',
+  }));
+});
 
 function deleteExp(id) {
   if (!confirm('Delete this expense?')) return;
