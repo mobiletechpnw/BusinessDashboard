@@ -801,6 +801,62 @@ window.vpcLongPress = function (el, handler, ms = 450) {
   });
 };
 
+// ── ROW MENUS ──────────────────────────────────────
+// A row's actions without a button on every row: a right-click opens them
+// at the pointer; a long press on a touch screen, or the menu key (or
+// Shift+F10) on a focused row, opens them under the row. Usage:
+//   vpcRowMenu(container, 'tr[data-id]', (row) => ({ label, options, onSelect }))
+// The container holds the rows and outlives re-renders. `build` returns the
+// vpcMenu settings for that row, or nothing for a row without actions.
+window.vpcRowMenu = function (container, rowSelector, build) {
+  if (!container) return;
+  const rowOf = (target) => {
+    const row = target?.closest?.(rowSelector);
+    return row && container.contains(row) ? row : null;
+  };
+  const open = (row, at) => {
+    const spec = build(row);
+    if (spec) vpcMenu(row, { ...spec, at });
+  };
+  vpcLongPress(container, (e) => {
+    const row = rowOf(e.target);
+    if (row) open(row);
+  });
+  container.addEventListener('contextmenu', (e) => {
+    const row = rowOf(e.target);
+    // A touch is the long press's (above), which also stops the native menu.
+    if (!row || e.pointerType === 'touch' || container._longPressed) return;
+    e.preventDefault();
+    // The menu key reports no button (Chromium -1, others 0); a mouse, 2.
+    const fromKeyboard = e.button !== 2 && !e.ctrlKey;
+    open(row, fromKeyboard ? undefined : { x: e.clientX, y: e.clientY });
+  });
+};
+// The usual menu for a row: Edit, Duplicate, the row's own actions, then
+// Delete in red. Each is left out when it has no handler. Returns what
+// vpcRowMenu's `build` returns:
+//   vpcRowActions('Expense', { edit, duplicate, actions: [{ label, icon, run }], remove })
+window.vpcRowActions = function (
+  label,
+  { edit, duplicate, actions = [], remove, removeLabel = 'Delete' }
+) {
+  const items = [];
+  if (edit) items.push({ label: 'Edit', icon: 'pencil', run: edit });
+  if (duplicate) items.push({ label: 'Duplicate', icon: 'copy', run: duplicate });
+  items.push(...actions);
+  if (remove) items.push({ label: removeLabel, icon: 'trash', run: remove, danger: true });
+  return {
+    label,
+    options: items.map((it, i) => ({
+      value: String(i),
+      label: it.label,
+      icon: navIcon(it.icon),
+      danger: it.danger,
+    })),
+    onSelect: (v) => items[+v]?.run(),
+  };
+};
+
 // Swipe a phone sheet down by its top edge to close it, like iOS. Touch
 // events, not pointer events: the browser would take a downward drag as a
 // scroll and cancel the pointer stream, so the sheet never followed.
