@@ -53,6 +53,7 @@
   /* Print job cards */
   .queue-list { display: flex; flex-direction: column; gap: 10px; }
   .job-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 20px; display: flex; align-items: center; gap: 16px; transition: border-color 0.15s; }
+  .job-card:not(.status-done) { cursor: pointer; }
   .job-card.status-printing { border-left: 3px solid var(--green); }
   .job-card.status-queued   { border-left: 3px solid var(--accent); }
   .job-card.status-done     { border-left: 3px solid var(--border); opacity: 0.65; }
@@ -190,6 +191,7 @@
     <div class="section-title">On-Hand Stock</div>
     <button class="btn btn-ghost btn-sm" onclick="openAddInvModal()">＋ Add Product</button>
   </div>
+  <div class="caption above">Right-click or press and hold a product to remove it.</div>
   <div class="inv-grid" id="inv-grid"></div>
 </div>
 
@@ -524,7 +526,7 @@ function jobCardHTML(job) {
   if (job.status === 'printing')  actions.push(`<button class="btn btn-green btn-sm" onclick="updateJobStatus('${job.id}','done')">Done</button>`);
 
   return `
-    <div class="job-card status-${job.status}" data-id="${job.id}" data-status="${job.status}" tabindex="0">
+    <div class="job-card status-${job.status}" data-id="${job.id}" data-status="${job.status}" tabindex="0"${job.status !== 'done' ? ` onclick="if(!event.target.closest('button'))openJobModal('${job.id}')" onkeydown="if(event.key==='Enter'&&event.target===this)openJobModal('${job.id}')"` : ''}>
       <div class="job-icon">${icon}</div>
       <div class="job-info">
         <div class="job-name">${VPCUtil.esc(job.item)} × ${job.qty}</div>

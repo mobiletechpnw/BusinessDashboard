@@ -747,6 +747,8 @@ window.vpcRoll = function (el, text, duration = 400) {
 
 // Long-press on touch screens (the right-click of a phone). The handler gets
 // a point to open a menu at.
+// A text field inside a row keeps its own touch and right-click menus.
+const VPC_FIELDS = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
 window.vpcLongPress = function (el, handler, ms = 450) {
   let timer = null;
   let start = null;
@@ -755,7 +757,7 @@ window.vpcLongPress = function (el, handler, ms = 450) {
     // A long press whose lift produced no click (the finger came up over
     // the menu it opened) mustn't swallow the next ordinary tap.
     el._longPressed = false;
-    if (e.pointerType !== 'touch') return;
+    if (e.pointerType !== 'touch' || e.target.closest?.(VPC_FIELDS)) return;
     start = { x: e.clientX, y: e.clientY };
     startTarget = e.target;
     timer = setTimeout(() => {
@@ -797,6 +799,7 @@ window.vpcLongPress = function (el, handler, ms = 450) {
     true
   );
   el.addEventListener('contextmenu', (e) => {
+    if (e.target.closest?.(VPC_FIELDS)) return;
     if (e.pointerType === 'touch' || el._longPressed) e.preventDefault();
   });
 };
@@ -825,7 +828,8 @@ window.vpcRowMenu = function (container, rowSelector, build) {
   container.addEventListener('contextmenu', (e) => {
     const row = rowOf(e.target);
     // A touch is the long press's (above), which also stops the native menu.
-    if (!row || e.pointerType === 'touch' || container._longPressed) return;
+    if (!row || e.target.closest?.(VPC_FIELDS)) return;
+    if (e.pointerType === 'touch' || container._longPressed) return;
     e.preventDefault();
     // The menu key reports no button (Chromium -1, others 0); a mouse, 2.
     const fromKeyboard = e.button !== 2 && !e.ctrlKey;

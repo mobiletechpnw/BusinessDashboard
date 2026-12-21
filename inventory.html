@@ -698,7 +698,7 @@ function renderSnapTable(snaps) {
       <td class="num">${delta}</td>
     </tr>`;
   }).join('');
-  wrap.innerHTML = `<table class="inv"><thead><tr>
+  wrap.innerHTML = `<div class="caption above">Right-click or press and hold a snapshot to delete it.</div><table class="inv"><thead><tr>
     <th>Date</th><th>Show / Label</th>
     <th class="num">Singles</th><th class="num">Slabs</th><th class="num">Sealed</th>
     <th class="num">Total Value</th><th class="num">Cost Basis</th><th class="num">Change</th>

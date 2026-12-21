@@ -966,7 +966,7 @@
       <!-- Order & restock history: every batch bought, what it cost, reorder vs new -->
       <div class="card span-all">
         <div class="card-title">Order &amp; Restock History</div>
-        <div class="caption above">Every batch you've bought — original stock, reorders, and new characters — with what each one cost you.</div>
+        <div class="caption above">Every batch you've bought — original stock, reorders, and new characters — with what each one cost you. Right-click or press and hold an entry to delete it.</div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -993,6 +993,7 @@
           <span>Sales Log</span>
           <button class="btn-ghost" style="font-size:0.75rem;padding:5px 10px" onclick="renderJtSalesLog()">Refresh</button>
         </div>
+        <div class="caption above">Right-click or press and hold a sale to duplicate or delete it.</div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -1138,7 +1139,7 @@
       <!-- Order & restock history: every batch bought, what it cost, reorder vs new -->
       <div class="card span-all">
         <div class="card-title">Order &amp; Restock History</div>
-        <div class="caption above">Every batch you've bought — original stock, reorders, and new characters — with what each one cost you.</div>
+        <div class="caption above">Every batch you've bought — original stock, reorders, and new characters — with what each one cost you. Right-click or press and hold an entry to delete it.</div>
         <div class="table-wrap">
           <table>
             <thead>
@@ -1163,6 +1164,7 @@
         <span>Sales Log</span>
         <button class="btn-ghost" style="font-size:0.75rem;padding:5px 10px" onclick="renderPinSalesLog()">Refresh</button>
       </div>
+        <div class="caption above">Right-click or press and hold a sale to duplicate or delete it.</div>
       <div class="table-wrap">
         <table>
           <thead>
@@ -1766,7 +1768,7 @@ function renderPipeline() {
     const diff = Math.round((d - today) / 86400000);
     const cls  = diff <= 0 ? 'urgent' : diff <= 5 ? '' : 'ok';
     const label = diff === 0 ? 'Today' : diff < 0 ? `${-diff}d overdue` : `in ${diff}d`;
-    const open = p.order ? ` is-order" role="button" tabindex="0" onclick="openOrderSheet('${p.id}')" onkeydown="if(event.key==='Enter')openOrderSheet('${p.id}')` : '';
+    const open = p.order ? ` is-order" data-order="${p.id}" role="button" tabindex="0" onclick="openOrderSheet('${p.id}')" onkeydown="if(event.key==='Enter')openOrderSheet('${p.id}')` : `" data-delivery="${p.id}" tabindex="0`;
     return `<div class="pipeline-item${open}" style="position:relative">
       <div class="pipeline-dot ${cls}"></div>
       <div class="pipeline-date">${fmtDate(p.date)}</div>
@@ -1774,8 +1776,7 @@ function renderPipeline() {
         <div class="pipeline-name">${esc(p.customer)}</div>
         <div class="pipeline-note">${esc(p.note)} — <span class="is-yellow">${label}</span></div>
       </div>
-      ${p.order ? VPCUtil.icon('chevron')
-        : `<button class="icon-btn" onclick="deleteDelivery('${p.id}')" title="Remove" aria-label="Remove">${VPCUtil.icon('close')}</button>`}
+      ${p.order ? VPCUtil.icon('chevron') : ''}
     </div>`;
   }).join('');
   document.getElementById('pipelineList').innerHTML = html || '<div style="color:var(--text2);font-size:.82rem;padding:8px 0">No upcoming deliveries.</div>';
@@ -3172,6 +3173,7 @@ function printerCardHTML(printer) {
       <div class="section-label">Credit Log</div>
       <button class="btn-primary" style="padding:5px 12px;font-size:.75rem" onclick="openPrinterCreditModal('${printer.id}')">${VPCUtil.icon('plus', 'inline')}Apply Credit</button>
     </div>
+    ${credits.length ? '<div class="caption above">Right-click or press and hold a credit to delete it.</div>' : ''}
     <div style="max-height:180px;overflow-y:auto">
       ${logRows || '<div style="font-size:.78rem;color:var(--text2);padding:10px 0">No credits logged yet.</div>'}
     </div>
@@ -3740,6 +3742,9 @@ document.addEventListener('DOMContentLoaded', () => {
   vpcRowMenu(byId('pinOrdersTbody'), 'tr[data-id]', row => row.dataset.kind === 'restock'
     ? vpcRowActions('Restock', { remove: () => deletePinRestock(row.dataset.id) })
     : vpcRowActions('Character', { remove: () => deletePinCharacter(row.dataset.id) }));
+  vpcRowMenu(byId('pipelineList'), '[data-delivery], [data-order]', row => row.dataset.order
+    ? orderMenu(row.dataset.order)
+    : vpcRowActions('Delivery', { remove: () => deleteDelivery(row.dataset.delivery), removeLabel: 'Remove' }));
   vpcRowMenu(byId('printerPayoffCard'), '[data-printer][data-id]', row => vpcRowActions('Credit', {
     remove: () => { deletePrinterCredit(row.dataset.printer, row.dataset.id); renderPrinterPayoff(); },
   }));
@@ -3931,7 +3936,7 @@ function renderExpTable() {
   document.getElementById('expTbody').innerHTML = rows + (exps.length
     ? `<tr style="background:var(--surface2);font-weight:600">
         <td colspan="4" class="text-2">Total — ${exps.length} expense${exps.length!==1?'s':''}</td>
-        <td class="num">${fmt$(total)}</td><td></td>
+        <td class="num">${fmt$(total)}</td>
       </tr>`
     : '<tr><td colspan="5" style="text-align:center;color:var(--text2);padding:40px">No expenses yet. Use Add Expense at the top to start.</td></tr>');
 }
@@ -5424,7 +5429,7 @@ function catSectionHtml(cat) {
     <div class="grid-2 mb-20">
       <div class="card span-all">
         <div class="card-title">Order &amp; Restock History</div>
-        <div class="caption above">Every batch you've bought — new items and reorders — with what each one cost you.</div>
+        <div class="caption above">Every batch you've bought — new items and reorders — with what each one cost you. Right-click or press and hold an entry to delete it.</div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Date</th><th>Type</th><th>Item</th><th class="num">Qty</th><th class="num">Cost</th><th class="num">Cost/Unit</th><th>Notes</th></tr></thead>
@@ -5435,6 +5440,7 @@ function catSectionHtml(cat) {
     </div>
     <div class="card">
       <div class="card-title">Sales Log</div>
+      <div class="caption above">Right-click or press and hold a sale to duplicate or delete it.</div>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Date</th><th>Item(s)</th><th class="num">Qty</th><th class="num">Revenue</th><th class="num">COGS</th><th class="num">Profit</th><th>Notes</th></tr></thead>
