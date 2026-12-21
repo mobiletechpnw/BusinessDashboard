@@ -1,4 +1,4 @@
-const CACHE = 'vpc-v18';
+const CACHE = 'vpc-v19';
 
 // Static assets that rarely change → safe to serve cache-first.
 const STATIC_ASSETS = ['/styles.css', '/manifest.json', '/icon.svg', '/icons.svg'];

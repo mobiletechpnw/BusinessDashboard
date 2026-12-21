@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#121213">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -504,7 +504,7 @@ function showToastMsg(msg) {
   const t = document.createElement('div');
   t.textContent = msg;
   t.style.cssText = `
-    position:fixed;bottom:28px;left:50%;transform:translateX(-50%);
+    position:fixed;bottom:calc(28px + var(--chrome-bottom));left:50%;transform:translateX(-50%);
     background:var(--surface2);border:1px solid var(--border);color:var(--text);
     padding:11px 22px;border-radius:10px;font-size:.84rem;font-weight:600;
     box-shadow:0 8px 32px rgba(0,0,0,.5);z-index:9999;white-space:nowrap;
