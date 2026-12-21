@@ -447,6 +447,41 @@ function updateJobStatus(id, newStatus) {
   renderQueue();
 }
 
+// Duplicate: Add Print Job filled from this job (item, quantity, hours,
+// filament), queued. Nothing is saved until Save.
+function duplicateJob(id) {
+  const job = getQueue().find(j => j.id === id);
+  if (!job) return;
+  openJobModal();
+  renderJobItemOptions(job.item || 'Large Riser');
+  $('job-qty').value      = job.qty || 1;
+  $('job-hours').value    = job.estHours || 4;
+  $('job-filament').value = job.filament || '';
+  const p = savedProductByName($('job-item').value);
+  jobHoursPreset = p && p.printHours ? { perUnit: p.printHours, qty: jobQty() } : null;
+  showJobItemHint();
+}
+
+// Row menus (vpcRowMenu): a job can be edited (until it's done),
+// duplicated, marked failed while printing, or deleted; Start and Done stay
+// on the card. A product can be removed.
+document.addEventListener('DOMContentLoaded', () => {
+  const jobMenu = card => {
+    const id = card.dataset.id, status = card.dataset.status;
+    return vpcRowActions('Print job', {
+      edit: status !== 'done' ? () => openJobModal(id) : null,
+      duplicate: () => duplicateJob(id),
+      actions: status === 'printing' ? [{ label: 'Mark failed', icon: 'alert', run: () => updateJobStatus(id, 'failed') }] : [],
+      remove: () => deleteJob(id),
+    });
+  };
+  vpcRowMenu($('active-queue'), '.job-card[data-id]', jobMenu);
+  vpcRowMenu($('done-queue'), '.job-card[data-id]', jobMenu);
+  vpcRowMenu($('inv-grid'), '.inv-card[data-id]', card => vpcRowActions('Product', {
+    remove: () => removeInvItem(card.dataset.id), removeLabel: 'Remove',
+  }));
+});
+
 function deleteJob(id) {
   if (!confirm('Remove this print job?')) return;
   saveQueue(getQueue().filter(j => j.id !== id));
@@ -487,12 +522,9 @@ function jobCardHTML(job) {
   const actions = [];
   if (job.status === 'queued')    actions.push(`<button class="btn btn-green btn-sm" onclick="updateJobStatus('${job.id}','printing')">Start</button>`);
   if (job.status === 'printing')  actions.push(`<button class="btn btn-green btn-sm" onclick="updateJobStatus('${job.id}','done')">Done</button>`);
-  if (job.status !== 'done')      actions.push(`<button class="btn btn-ghost btn-sm" onclick="openJobModal('${job.id}')">Edit</button>`);
-  if (job.status === 'printing')  actions.push(`<button class="btn btn-red btn-sm" onclick="updateJobStatus('${job.id}','failed')">Failed</button>`);
-  actions.push(`<button class="btn btn-red btn-sm" onclick="deleteJob('${job.id}')" title="Delete" aria-label="Delete job"><svg class="vpc-ico" aria-hidden="true"><use href="icons.svg#trash"/></svg></button>`);
 
   return `
-    <div class="job-card status-${job.status}">
+    <div class="job-card status-${job.status}" data-id="${job.id}" data-status="${job.status}" tabindex="0">
       <div class="job-icon">${icon}</div>
       <div class="job-info">
         <div class="job-name">${VPCUtil.esc(job.item)} × ${job.qty}</div>
@@ -511,7 +543,7 @@ function jobCardHTML(job) {
       </div>
       <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0">
         <span class="status-badge ${badgeMap[job.status]||'badge-queued'}">${badgeLbl[job.status]||job.status}</span>
-        <div class="job-actions">${actions.join('')}</div>
+        ${actions.length ? `<div class="job-actions">${actions.join('')}</div>` : ''}
       </div>
     </div>`;
 }
@@ -659,10 +691,9 @@ function renderInventory() {
     const statusTxt = isOut ? `<span class="is-red">Out of stock</span>` : isLow ? `<span class="is-yellow">Low — reorder soon</span>` : `<span class="is-green">Stocked</span>`;
 
     return `
-      <div class="inv-card ${cardCls}">
+      <div class="inv-card ${cardCls}" data-id="${item.id}" tabindex="0">
         <div class="inv-product">
           <span>${item.icon || '📦'} ${VPCUtil.esc(item.name)}</span>
-          <button class="btn btn-red btn-sm" onclick="removeInvItem('${item.id}')" title="Remove" aria-label="Remove ${VPCUtil.escAttr(item.name)}">${VPCUtil.icon('trash')}</button>
         </div>
         <div class="inv-count-row">
           <button class="inv-adj" onclick="adjustStock('${item.id}', -1)">−</button>
