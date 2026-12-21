@@ -1027,10 +1027,13 @@ header {
     background-color var(--t-base) var(--ease),
     border-color var(--t-base) var(--ease);
   padding: 0 32px;
+  /* The app reaches every edge (viewport-fit=cover); where a status bar sits
+     over the page, the bar starts below it. Elsewhere the inset is 0. */
+  padding-top: env(safe-area-inset-top, 0px);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 58px;
+  min-height: calc(58px + env(safe-area-inset-top, 0px));
   position: sticky;
   top: 0;
   z-index: 200;
@@ -1360,12 +1363,16 @@ header h1 span {
   }
   body {
     padding-bottom: var(--chrome-bottom);
+    /* A phone on its side: clear of the camera housing */
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
   }
 }
 /* A page that runs full screen, without the app navigation (Show Mode) */
 body[data-nav='none'] {
   --chrome-bottom: env(safe-area-inset-bottom, 0px);
-  padding-left: 0;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   padding-bottom: 0;
 }
 
@@ -2559,7 +2566,8 @@ main {
 @media (max-width: 700px) {
   header {
     padding: 0 14px;
-    min-height: 48px;
+    padding-top: env(safe-area-inset-top, 0px);
+    min-height: calc(48px + env(safe-area-inset-top, 0px));
     flex-wrap: nowrap;
     gap: 6px;
     overflow: hidden;
