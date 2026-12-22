@@ -34,6 +34,7 @@ const PAGES = [
   'events.html',
   'inventory.html',
   'show.html',
+  'wheel.html',
   'vendor-calendar.html',
   'event-signup.html',
 ];
@@ -420,6 +421,44 @@ async function runProfile(browser, { name, viewport, mobile, seeded }) {
     await pg.waitForTimeout(400);
     if ((await tags()).length !== before) errs.push('Undo did not take the sale back');
     for (const e of errs) failures.push(`[${name}] show mode: ${e}`);
+    await pg.close();
+  }
+
+  // Spin the Wheel: a set winner is where the next spin lands, and in Last
+  // one standing that person is never knocked out.
+  {
+    const pg = await ctx.newPage();
+    const errs = [];
+    pg.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+    await pg.emulateMedia({ reducedMotion: 'reduce' }); // short spins
+    await pg.goto(BASE + 'wheel.html', { waitUntil: 'load', timeout: 15000 });
+    if (await pg.isEnabled('#hub')) errs.push('an empty wheel can be spun');
+    await pg.fill('#names', 'Ann, Ben, Cy <b>, Dee');
+    const setWinner = async (label) => {
+      for (let i = 0; i < 3; i++) await pg.click('#title');
+      await pg.selectOption('#chosen', { label });
+      await pg.click('#hostDone');
+    };
+    const winner = async () => {
+      await pg.waitForSelector('#winSheet.open', { timeout: 20000 });
+      return pg.textContent('#winName');
+    };
+    await setWinner('Cy <b>');
+    await pg.click('#hub');
+    const picked = await winner();
+    if (picked !== 'Cy <b>') errs.push(`the spin landed on ${picked}, not the set winner`);
+    await pg.screenshot({ path: path.join(dir, 'wheel-winner.png') });
+    await pg.click('#winClose');
+    if (await pg.$('.wheel-ptr.is-set')) errs.push('a one-spin winner stayed set');
+    await pg.click('#modeSeg [data-value="last"]');
+    await pg.check('#auto');
+    await setWinner('Ben');
+    await pg.click('#spin');
+    const left = await winner();
+    if (left !== 'Ben') errs.push(`${left} was left standing, not the set winner`);
+    const outs = await pg.$$eval('#outs li', (l) => l.length);
+    if (outs !== 3) errs.push(`${outs} names were knocked out, not 3`);
+    for (const e of errs) failures.push(`[${name}] wheel: ${e}`);
     await pg.close();
   }
 

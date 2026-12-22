@@ -35,6 +35,7 @@ const NAV = [
       { href: 'production.html', icon: 'production', label: 'Production', tab: 'production' },
       { href: 'events.html', icon: 'events', label: 'Events', tab: 'events' },
       { href: 'show.html', icon: 'bolt', label: 'Show Mode' },
+      { href: 'wheel.html', icon: 'wheel', label: 'Spin the Wheel' },
     ],
   },
   {
@@ -1362,6 +1363,13 @@ function buildSearchIndex() {
       sub: 'Shows, vendor tables, payments, ROI',
       url: 'events.html',
       icon: 'events',
+      type: 'Page',
+    },
+    {
+      title: 'Spin the Wheel',
+      sub: 'Pick a name, or last one standing',
+      url: 'wheel.html',
+      icon: 'wheel',
       type: 'Page',
     },
     {
