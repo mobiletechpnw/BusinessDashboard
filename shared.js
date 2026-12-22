@@ -1481,6 +1481,9 @@ document.addEventListener('keydown', (e) => {
     document.getElementById('audit-overlay')?.remove();
     return;
   }
+  // A page shown to other people (data-keys="none") shouldn't jump away on a
+  // stray key.
+  if (document.body.dataset.keys === 'none') return;
   // Single-key nav — skip when typing in a field
   const tag = document.activeElement?.tagName;
   if (

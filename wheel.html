@@ -25,15 +25,16 @@ header.wheel-bar { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px;
   justify-self: start; display: inline-flex; align-items: center; min-height: 44px;
   color: var(--accent); font-size: 1.0625rem; text-decoration: none;
 }
-.wheel-theme {
-  justify-self: end; display: grid; place-items: center;
+.wheel-acts { justify-self: end; display: flex; }
+.wheel-acts button {
+  display: grid; place-items: center;
   width: 44px; height: 44px; min-height: 44px; padding: 0;
   background: transparent; color: var(--accent);
 }
-.wheel-theme .vpc-ico { width: 22px; height: 22px; }
+.wheel-acts .vpc-ico { width: 22px; height: 22px; }
 
 main.wheel {
-  display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 40px; align-items: center;
+  display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 40px; align-items: start;
   max-width: 1200px; margin: 0 auto; padding: 32px 32px calc(48px + var(--chrome-bottom));
 }
 
@@ -64,7 +65,7 @@ main.wheel {
 .wheel-ptr.tick { animation: wheel-tick 120ms var(--ease); }
 @keyframes wheel-tick { 40% { transform: translateX(-50%) rotate(-14deg); } }
 .wheel-hub {
-  position: absolute; left: 39%; top: 39%; z-index: 2; width: 22%; height: 22%; padding: 0;
+  position: absolute; left: 39%; top: 39%; z-index: 2; width: 22%; height: 22%; padding: 0 3%;
   border-radius: 50%; background: var(--hub); color: var(--hub-ink); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
   font: 600 22px/28px var(--font); letter-spacing: -0.018em;
 }
@@ -72,16 +73,31 @@ main.wheel {
 .wheel-hub:disabled { opacity: 1; }
 .wheel-stage.is-empty .wheel-hub { background: var(--fill); color: var(--label-2); box-shadow: none; }
 
+/* Under the wheel in the presentation view, where the panel is hidden */
+.wheel-status { display: none; }
+
+/* Presentation: the wheel fills the screen, for a stream or a TV */
+.is-presenting main.wheel { display: block; max-width: none; padding: 24px 16px calc(16px + var(--chrome-bottom)); }
+.is-presenting .wheel-panel { display: none; }
+.is-presenting .wheel-done { visibility: hidden; }
+.is-presenting .wheel-stage { width: min(100%, calc(100dvh - 160px)); min-width: 0; }
+.is-presenting .wheel-status {
+  display: block; margin-top: 16px; min-height: 28px; text-align: center;
+  font: 600 22px/28px var(--font); letter-spacing: -0.018em; overflow-wrap: anywhere;
+}
+@media (min-width: 900px) and (min-height: 700px) { .is-presenting .wheel-hub { font-size: 28px; line-height: 34px; } }
+
 /* The list and its options */
 .wheel-panel .seg { display: flex; margin-bottom: 20px; }
 .wheel-panel .seg button { flex: 1; padding: 0 8px; }
 .wheel-panel .field textarea { min-height: 168px; }
 .wheel-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 16px; }
-.wheel-panel :is(.wheel-tools, .wheel-out-head) button { min-height: 36px; padding: 0 14px; font-size: 0.8125rem; }
-@media (pointer: coarse) { .wheel-panel :is(.wheel-tools, .wheel-out-head) button { min-height: 44px; } }
+.wheel-panel :is(.wheel-tools, .wheel-note, .wheel-out-head) button { min-height: 36px; padding: 0 14px; font-size: 0.8125rem; }
+@media (pointer: coarse) { .wheel-panel :is(.wheel-tools, .wheel-note, .wheel-out-head) button { min-height: 44px; } }
 .wheel-count { margin-left: auto; font-size: 0.8125rem; color: var(--label-2); font-variant-numeric: tabular-nums; }
 .wheel-panel .field-switch { min-height: 44px; margin-bottom: 0; }
 .wheel-panel .field-switch label { font-size: 0.9375rem; color: var(--label); }
+.wheel-note { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; margin: -4px 0 12px; font-size: 0.8125rem; color: var(--label-2); }
 .wheel-go { width: 100%; min-height: 44px; margin-top: 16px; }
 .wheel-last { margin-top: 12px; min-height: 18px; font-size: 0.8125rem; color: var(--label-2); text-align: center; overflow-wrap: anywhere; }
 .wheel-out-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; font-size: 0.9375rem; }
@@ -90,6 +106,14 @@ main.wheel {
   max-width: 100%; padding: 4px 12px; border-radius: var(--r-full); background: var(--fill);
   color: var(--label-2); font-size: 0.8125rem; text-decoration: line-through; overflow-wrap: anywhere;
 }
+
+/* Past winners */
+.wheel-history { margin-top: 12px; padding-top: 12px; border-top: var(--hairline) solid var(--separator); }
+.wheel-history-acts { display: flex; gap: 8px; }
+.wheel-winners { max-height: 200px; overflow-y: auto; margin: 8px 0 0; padding: 0; list-style: none; }
+.wheel-winners li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 0.9375rem; }
+.wheel-winners b { font-weight: 500; overflow-wrap: anywhere; min-width: 0; }
+.wheel-winners time { flex: none; font-size: 0.8125rem; color: var(--label-2); font-variant-numeric: tabular-nums; }
 
 .wheel-win { text-align: center; }
 .wheel-win-name { font: 700 48px/1.1 var(--font); letter-spacing: -0.02em; overflow-wrap: anywhere; }
@@ -105,15 +129,19 @@ main.wheel {
 }
 </style>
 </head>
-<body data-nav="none">
+<body data-nav="none" data-keys="none">
 
 <header class="wheel-bar">
   <a class="wheel-done" href="index.html">Done</a>
   <div class="brand" id="title">Spin the Wheel</div>
-  <button type="button" class="wheel-theme" id="themeBtn"></button>
+  <div class="wheel-acts">
+    <button type="button" id="themeBtn"></button>
+    <button type="button" id="presentBtn"></button>
+  </div>
 </header>
 
 <main class="wheel">
+  <div>
   <section class="wheel-stage" id="stage" aria-label="Wheel">
     <svg class="wheel-ptr" id="ptr" viewBox="0 -15 46 73" aria-hidden="true">
       <path d="M23 56 L4 14 A20 20 0 1 1 42 14 Z"/><circle cx="23" cy="8" r="6"/>
@@ -121,6 +149,8 @@ main.wheel {
     <canvas id="wheel" role="img" aria-label="Wheel of names"></canvas>
     <button type="button" class="wheel-hub" id="hub">Spin</button>
   </section>
+  <p class="wheel-status" id="status"></p>
+  </div>
 
   <section class="card wheel-panel" aria-label="Names and options">
     <div class="seg" id="modeSeg" aria-label="Game">
@@ -137,6 +167,8 @@ main.wheel {
       <button type="button" class="btn-ghost" id="clear">Clear</button>
       <span class="wheel-count" id="count"></span>
     </div>
+    <div class="wheel-note" id="dupes" hidden><span id="dupesText"></span><button type="button" class="btn-ghost" id="dedupe">Remove</button></div>
+    <p class="wheel-note" id="locked" hidden>Reset the game to change the list.</p>
     <div class="field field-switch" id="removeRow">
       <label for="removeWin">Remove each winner</label>
       <input type="checkbox" class="switch" role="switch" id="removeWin">
@@ -155,6 +187,13 @@ main.wheel {
     </div>
     <button type="button" class="btn-primary wheel-go" id="spin">Spin</button>
     <p class="wheel-last" id="last"></p>
+    <div class="wheel-history" id="history" hidden>
+      <div class="wheel-out-head">
+        <span>Past winners</span>
+        <span class="wheel-history-acts"><button type="button" class="btn-ghost" id="copyWinners">Copy</button><button type="button" class="btn-ghost" id="clearWinners">Clear</button></span>
+      </div>
+      <ul class="wheel-winners" id="winners"></ul>
+    </div>
   </section>
 </main>
 
@@ -209,6 +248,9 @@ const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 // The list and the game stay on this device; they aren't synced.
 const NAMES_KEY = 'vpc_wheel_names';
 const MODE_KEY = 'vpc_wheel_mode';
+const GAME_KEY = 'vpc_wheel_game'; // who is out, so a refresh doesn't end the game
+const WINNERS_KEY = 'vpc_wheel_winners';
+const WINNERS_MAX = 100;
 const load = key => { try { return localStorage.getItem(key) || ''; } catch (e) { return ''; } };
 const save = (key, v) => { try { localStorage.setItem(key, v); } catch (e) {} };
 
@@ -225,7 +267,14 @@ function parse(text) {
   if (parts.length === 1) parts = parts[0].split(',');
   return parts.map(s => s.trim()).filter(Boolean);
 }
+// A name typed twice, whatever its capitals; the first one is kept.
+function withoutRepeats(list) {
+  const seen = new Set();
+  return list.filter(n => { const k = n.toLowerCase(); return !seen.has(k) && seen.add(k); });
+}
+const readList = key => { try { const v = JSON.parse(load(key) || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
 const gameOver = () => mode === 'last' && names.length > 1 && live.length === 1;
+const inGame = () => out.length > 0 && !gameOver();
 const rand = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
 const pickFrom = arr => arr[Math.floor(rand() * arr.length)];
 
@@ -241,8 +290,16 @@ function resetGame() {
   clearTimeout(autoTimer);
   out = [];
   lastWin = -1;
-  $('last').textContent = '';
+  saveGame();
+  say('');
   render();
+}
+const saveGame = () => save(GAME_KEY, JSON.stringify(out));
+// Ask before throwing away a game that's under way.
+const okToRestart = () => !inGame() || confirm(`Start over? ${out.length} of ${names.length} names are already out.`);
+function say(text) {
+  $('last').textContent = text;
+  $('status').textContent = text;
 }
 
 function render() {
@@ -255,11 +312,18 @@ function render() {
   $('outs').innerHTML = out.map(i => `<li>${esc(names[i])}</li>`).join('');
   $('spin').textContent = gameOver() ? 'New game' : 'Spin';
   $('spin').disabled = spinning || (live.length < 2 && !gameOver());
-  $('hub').disabled = spinning || live.length < 2;
+  $('hub').textContent = gameOver() ? 'New game' : 'Spin';
+  $('hub').disabled = $('spin').disabled;
+  const repeats = names.length - withoutRepeats(names).length;
+  $('dupes').hidden = !repeats || inGame() || gameOver();
+  $('dupesText').textContent = `${repeats} ${repeats === 1 ? 'name is' : 'names are'} repeated`;
+  $('locked').hidden = !inGame();
   $('stage').classList.toggle('is-empty', !live.length);
-  // The list can't change under a turning wheel.
-  box.readOnly = spinning;
-  ['shuffle', 'sort', 'clear', 'reset'].forEach(id => { $(id).disabled = spinning; });
+  // The list can't change under a turning wheel, or partway through a game.
+  const lock = spinning || inGame();
+  box.readOnly = lock;
+  ['shuffle', 'sort', 'clear', 'dedupe'].forEach(id => { $(id).disabled = lock; });
+  $('reset').disabled = spinning || !out.length;
   $('modeSeg').querySelectorAll('button').forEach(b => { b.disabled = spinning; });
   if (chosen != null && !live.some(i => names[i] === chosen)) chosen = null;
   renderHost();
@@ -310,7 +374,7 @@ function draw() {
   const disc = (radius, fill) => { ctx.beginPath(); ctx.arc(r, r, radius, 0, TAU); ctx.fillStyle = fill; ctx.fill(); };
   disc(r, ink.rim);
   disc(R, ink.empty);
-  const fontSize = Math.max(9, Math.min(R * 0.11, seg * R * 0.5, 28));
+  const fontSize = Math.max(9, Math.min(R * 0.1, seg * R * 0.5));
   ctx.font = `600 ${fontSize}px ${ink.font}`;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
@@ -319,7 +383,8 @@ function draw() {
     ctx.beginPath(); ctx.moveTo(r, r); ctx.arc(r, r, R, a, a + seg); ctx.closePath();
     ctx.fillStyle = sliceColor(i, n); ctx.fill();
     // A thin gap between slices, thinner when there are many
-    ctx.strokeStyle = ink.rim; ctx.lineWidth = Math.min(r * 0.01, seg * r * 0.03); ctx.stroke();
+    ctx.strokeStyle = ink.rim; ctx.lineWidth = Math.min(r * 0.01, seg * r * 0.03);
+    if (n > 1) ctx.stroke();
     let t = names[ni];
     const max = R * 0.6;
     if (ctx.measureText(t).width > max) {
@@ -397,29 +462,32 @@ function landed(ni) {
   const name = names[ni];
   if (mode === 'pick') {
     lastWin = ni;
-    $('last').textContent = `Last winner: ${name}`;
+    say(`Last winner: ${name}`);
+    addWinner(name);
     if ($('removeWin').checked) removeName(ni); else render();
     showWinner(name);
     return;
   }
   out.push(ni);
+  saveGame();
   render();
   if (gameOver()) {
     const winner = names[live[0]];
     if ($('once').checked) { chosen = null; renderHost(); }
-    $('last').textContent = `Last one standing: ${winner}`;
+    say(`Last one standing: ${winner}`);
+    addWinner(winner);
     showWinner(winner);
     return;
   }
-  $('last').textContent = `Last out: ${name}`;
-  toast(`${name} is out. ${live.length} left`);
+  say(`${name} is out. ${live.length} left`);
+  if (!presenting()) toast(`${name} is out. ${live.length} left`);
   if ($('auto').checked) autoTimer = setTimeout(spin, 1600);
 }
 
 function removeName(ni) {
   const said = $('last').textContent;
   setNames(names.filter((_, i) => i !== ni));
-  $('last').textContent = said;
+  say(said);
 }
 
 function toast(text) {
@@ -442,6 +510,27 @@ function showWinner(name) {
   if (!calm()) confetti();
 }
 const closeWin = () => $('winSheet').classList.remove('open');
+
+// ── Past winners: newest first, on this device ──
+const when = ts => {
+  const d = new Date(ts), time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${time}`;
+};
+function addWinner(name) {
+  save(WINNERS_KEY, JSON.stringify([{ name, ts: Date.now() }, ...readList(WINNERS_KEY)].slice(0, WINNERS_MAX)));
+  renderWinners();
+}
+function renderWinners() {
+  const list = readList(WINNERS_KEY);
+  $('history').hidden = !list.length;
+  $('winners').innerHTML = list.map(w => `<li><b>${esc(w.name)}</b><time>${esc(when(w.ts))}</time></li>`).join('');
+}
+async function copyWinners() {
+  // A tab between name and time, so it pastes into a sheet as two columns.
+  const text = readList(WINNERS_KEY).map(w => `${w.name}\t${new Date(w.ts).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}`).join('\n');
+  try { await navigator.clipboard.writeText(text); toast('Winners copied'); }
+  catch (e) { toast('Copying is blocked in this browser'); }
+}
 
 function confetti() {
   const fx = $('confetti'), c = fx.getContext('2d');
@@ -467,7 +556,14 @@ function confetti() {
 box.addEventListener('input', edited);
 $('spin').addEventListener('click', spin);
 $('hub').addEventListener('click', spin);
-$('reset').addEventListener('click', resetGame);
+$('reset').addEventListener('click', () => { if (okToRestart()) resetGame(); });
+$('dedupe').addEventListener('click', () => setNames(withoutRepeats(names)));
+$('copyWinners').addEventListener('click', copyWinners);
+$('clearWinners').addEventListener('click', () => {
+  if (!confirm('Clear the list of past winners?')) return;
+  save(WINNERS_KEY, '[]');
+  renderWinners();
+});
 $('auto').addEventListener('change', e => { if (!e.target.checked) clearTimeout(autoTimer); });
 $('sort').addEventListener('click', () => setNames([...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))));
 $('clear').addEventListener('click', () => { setNames([]); box.focus(); });
@@ -501,6 +597,34 @@ document.addEventListener('keydown', e => {
   openHost();
 });
 
+// ── Presentation: only the wheel, full screen where the browser allows it ──
+const presenting = () => document.body.classList.contains('is-presenting');
+function present(on) {
+  document.body.classList.toggle('is-presenting', on);
+  $('presentBtn').innerHTML = icon(on ? 'close' : 'expand');
+  $('presentBtn').setAttribute('aria-label', on ? 'Leave presentation view' : 'Presentation view');
+  $('presentBtn').title = on ? 'Leave presentation view' : 'Presentation view';
+  if (on) document.documentElement.requestFullscreen?.().catch(() => {});
+  else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+$('presentBtn').addEventListener('click', () => present(!presenting()));
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && presenting()) present(false); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && presenting() && !document.querySelector('.modal-overlay.open, #search-overlay')) present(false);
+});
+
+// ── Keep the screen awake while the wheel is open, as Show Mode does ──
+let wakeLock = null;
+async function keepAwake() {
+  if (!('wakeLock' in navigator) || document.visibilityState !== 'visible' || wakeLock) return;
+  try {
+    wakeLock = await navigator.wakeLock.request('screen');
+    wakeLock.addEventListener('release', () => { wakeLock = null; });
+  } catch (e) { /* not allowed here (battery saver, or no tap yet) */ }
+}
+document.addEventListener('visibilitychange', keepAwake);
+document.addEventListener('pointerdown', keepAwake, { passive: true });
+
 // ── Appearance ──
 function paintThemeBtn() {
   const dark = VPCUtil.applyTheme() === 'dark';
@@ -514,11 +638,22 @@ window.addEventListener('vpc:themechange', paintThemeBtn);
 
 box.value = load(NAMES_KEY);
 names = parse(box.value);
+if (mode === 'last') {
+  // Pick up a game left partway, if it still fits the list.
+  const saved = readList(GAME_KEY);
+  if (saved.length < names.length && new Set(saved).size === saved.length && saved.every(i => Number.isInteger(i) && i >= 0 && i < names.length)) out = saved;
+}
+present(false);
 paintThemeBtn();
 render();
+if (inGame()) say(`${live.length} of ${names.length} left`);
+else if (gameOver()) say(`Last one standing: ${names[live[0]]}`);
+renderWinners();
+keepAwake();
 new ResizeObserver(draw).observe(cv);
 document.addEventListener('DOMContentLoaded', () => {
   const seg = vpcSeg($('modeSeg'), v => {
+    if (!okToRestart()) { seg.set(mode); return; }
     mode = v;
     save(MODE_KEY, v);
     chosen = null;
