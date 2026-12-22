@@ -37,9 +37,23 @@ main.wheel {
   max-width: 1200px; margin: 0 auto; padding: 32px 32px calc(48px + var(--chrome-bottom));
 }
 
-/* The wheel */
+/* The wheel. Slices carry white names (4.5:1 or more) in either appearance,
+   so they keep their own colours: cool tones around the site's blue, and one
+   warm one. Red, green and orange stay free to mean a state elsewhere. */
+:root {
+  --slice-1: #1f6fdc;
+  --slice-2: #0d807e;
+  --slice-3: #4b4fc4;
+  --slice-4: #c4513d;
+  --slice-5: #21789a;
+  --slice-6: #2f3f8f;
+  --slice-ink: #ffffff;
+  --hub: #ffffff;
+  --hub-hover: #ececf0;
+  --hub-ink: #1d1d1f;
+}
 .wheel-stage { position: relative; width: min(100%, 640px, calc(100dvh - 160px)); min-width: min(100%, 280px); margin: 0 auto; aspect-ratio: 1; }
-#wheel { display: block; width: 100%; height: 100%; }
+#wheel { display: block; width: 100%; height: 100%; border-radius: 50%; box-shadow: var(--shadow-2); }
 .wheel-ptr {
   position: absolute; left: 50%; top: -20px; z-index: 2; width: 36px; height: 57px;
   transform: translateX(-50%); transform-origin: 50% 31%;
@@ -51,9 +65,12 @@ main.wheel {
 @keyframes wheel-tick { 40% { transform: translateX(-50%) rotate(-14deg); } }
 .wheel-hub {
   position: absolute; left: 39%; top: 39%; z-index: 2; width: 22%; height: 22%; padding: 0;
-  border-radius: 50%; border: 4px solid var(--bg); font: 600 22px/28px var(--font); letter-spacing: -0.018em;
+  border-radius: 50%; background: var(--hub); color: var(--hub-ink); box-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
+  font: 600 22px/28px var(--font); letter-spacing: -0.018em;
 }
-.wheel-hub:disabled { opacity: 1; background: var(--surface2); color: var(--label-2); }
+@media (hover: hover) { .wheel-hub:hover { background: var(--hub-hover); } }
+.wheel-hub:disabled { opacity: 1; }
+.wheel-stage.is-empty .wheel-hub { background: var(--fill); color: var(--label-2); box-shadow: none; }
 
 /* The list and its options */
 .wheel-panel .seg { display: flex; margin-bottom: 20px; }
@@ -84,6 +101,7 @@ main.wheel {
 @media (max-width: 700px) {
   main.wheel { padding: 24px 16px calc(32px + var(--chrome-bottom)); }
   .wheel-hub { font-size: 17px; line-height: 22px; }
+  .wheel-ptr { top: -16px; width: 24px; height: 38px; }
 }
 </style>
 </head>
@@ -96,12 +114,12 @@ main.wheel {
 </header>
 
 <main class="wheel">
-  <section class="wheel-stage" aria-label="Wheel">
+  <section class="wheel-stage" id="stage" aria-label="Wheel">
     <svg class="wheel-ptr" id="ptr" viewBox="0 -15 46 73" aria-hidden="true">
       <path d="M23 56 L4 14 A20 20 0 1 1 42 14 Z"/><circle cx="23" cy="8" r="6"/>
     </svg>
     <canvas id="wheel" role="img" aria-label="Wheel of names"></canvas>
-    <button type="button" class="wheel-hub btn-primary" id="hub">Spin</button>
+    <button type="button" class="wheel-hub" id="hub">Spin</button>
   </section>
 
   <section class="card wheel-panel" aria-label="Names and options">
@@ -238,6 +256,7 @@ function render() {
   $('spin').textContent = gameOver() ? 'New game' : 'Spin';
   $('spin').disabled = spinning || (live.length < 2 && !gameOver());
   $('hub').disabled = spinning || live.length < 2;
+  $('stage').classList.toggle('is-empty', !live.length);
   // The list can't change under a turning wheel.
   box.readOnly = spinning;
   ['shuffle', 'sort', 'clear', 'reset'].forEach(id => { $(id).disabled = spinning; });
@@ -266,14 +285,15 @@ function openHost() {
 }
 const closeHost = () => $('hostSheet').classList.remove('open');
 
-// ── Drawing: the site's own colours, in either appearance ──
+// ── Drawing ──
 let ink = {};
 function readTheme() {
   const css = getComputedStyle(document.documentElement);
   const v = name => css.getPropertyValue(name).trim();
+  const dark = VPCUtil.applyTheme() === 'dark';
   ink = {
-    slices: ['--blue-pill', '--orange', '--green', '--purple-pill', '--yellow', '--red'].map(v),
-    text: v('--bg'), rim: v('--surface2'), empty: v('--surface'), peg: v('--label-3'), font: v('--font'),
+    slices: [1, 2, 3, 4, 5, 6].map(i => v(`--slice-${i}`)), text: v('--slice-ink'),
+    rim: v(dark ? '--surface2' : '--surface'), empty: v(dark ? '--surface' : '--surface2'), font: v('--font'),
   };
 }
 // Neighbours never share a colour, the last slice and the first included.
@@ -286,7 +306,7 @@ function draw() {
   if (cv.width !== px) cv.width = cv.height = px;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, size, size);
-  const r = size / 2, R = r * 0.93, n = live.length, seg = TAU / Math.max(n, 1);
+  const r = size / 2, R = r * 0.965, n = live.length, seg = TAU / Math.max(n, 1);
   const disc = (radius, fill) => { ctx.beginPath(); ctx.arc(r, r, radius, 0, TAU); ctx.fillStyle = fill; ctx.fill(); };
   disc(r, ink.rim);
   disc(R, ink.empty);
@@ -298,8 +318,10 @@ function draw() {
     const a = rot + i * seg - Math.PI / 2;
     ctx.beginPath(); ctx.moveTo(r, r); ctx.arc(r, r, R, a, a + seg); ctx.closePath();
     ctx.fillStyle = sliceColor(i, n); ctx.fill();
+    // A thin gap between slices, thinner when there are many
+    ctx.strokeStyle = ink.rim; ctx.lineWidth = Math.min(r * 0.01, seg * r * 0.03); ctx.stroke();
     let t = names[ni];
-    const max = R * 0.64;
+    const max = R * 0.6;
     if (ctx.measureText(t).width > max) {
       const chars = [...t];
       while (chars.length > 1 && ctx.measureText(chars.join('') + '…').width > max) chars.pop();
@@ -308,14 +330,9 @@ function draw() {
     ctx.save();
     ctx.translate(r, r); ctx.rotate(a + seg / 2);
     ctx.fillStyle = ink.text;
-    ctx.fillText(t, R - r * 0.06, 0);
+    ctx.fillText(t, R - r * 0.1, 0);
     ctx.restore();
   });
-  for (let i = 0; i < 24; i++) {
-    const a = rot + (i * TAU) / 24;
-    ctx.beginPath(); ctx.arc(r + Math.cos(a) * r * 0.965, r + Math.sin(a) * r * 0.965, Math.max(2, r * 0.01), 0, TAU);
-    ctx.fillStyle = ink.peg; ctx.fill();
-  }
 }
 
 // ── Spinning ──
