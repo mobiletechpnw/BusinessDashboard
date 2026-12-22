@@ -34,6 +34,7 @@ const PAGES = [
   'events.html',
   'inventory.html',
   'show.html',
+  'wheel.html',
   'vendor-calendar.html',
   'event-signup.html',
 ];
@@ -420,6 +421,83 @@ async function runProfile(browser, { name, viewport, mobile, seeded }) {
     await pg.waitForTimeout(400);
     if ((await tags()).length !== before) errs.push('Undo did not take the sale back');
     for (const e of errs) failures.push(`[${name}] show mode: ${e}`);
+    await pg.close();
+  }
+
+  // Spin the Wheel: a set winner is where the next spin lands, and in Last
+  // one standing that person is never knocked out.
+  {
+    const pg = await ctx.newPage();
+    const errs = [];
+    pg.on('pageerror', (e) => errs.push(`pageerror: ${e.message}`));
+    await pg.emulateMedia({ reducedMotion: 'reduce' }); // short spins
+    await pg.goto(BASE + 'wheel.html', { waitUntil: 'load', timeout: 15000 });
+    if (await pg.isEnabled('#hub')) errs.push('an empty wheel can be spun');
+    await pg.fill('#names', 'Ann, Ben, Cy <b>, Dee');
+    const setWinner = async (label) => {
+      for (let i = 0; i < 3; i++) await pg.click('#title');
+      await pg.selectOption('#chosen', { label });
+      await pg.click('#hostDone');
+    };
+    const winner = async () => {
+      await pg.waitForSelector('#winSheet.open', { timeout: 20000 });
+      return pg.textContent('#winName');
+    };
+    await setWinner('Cy <b>');
+    await pg.click('#hub');
+    const picked = await winner();
+    if (picked !== 'Cy <b>') errs.push(`the spin landed on ${picked}, not the set winner`);
+    await pg.screenshot({ path: path.join(dir, 'wheel-winner.png') });
+    await pg.click('#winClose');
+    if (await pg.$('.wheel-ptr.is-set')) errs.push('a one-spin winner stayed set');
+    await pg.click('#modeSeg [data-value="last"]');
+    await pg.check('#auto');
+    await setWinner('Ben');
+    await pg.click('#spin');
+    const left = await winner();
+    if (left !== 'Ben') errs.push(`${left} was left standing, not the set winner`);
+    const outs = await pg.$$eval('#outs li', (l) => l.length);
+    if (outs !== 3) errs.push(`${outs} names were knocked out, not 3`);
+    await pg.click('#winNew');
+
+    // A game left partway survives a refresh, and its list can't be edited.
+    await pg.uncheck('#auto');
+    await pg.click('#hub');
+    await pg.waitForFunction(() => document.querySelectorAll('#outs li').length === 1);
+    await pg.reload({ waitUntil: 'load' });
+    if ((await pg.$$('#outs li')).length !== 1) errs.push('a refresh lost the game');
+    if (!(await pg.$eval('#names', (b) => b.readOnly))) errs.push('the list can change mid-game');
+    pg.once('dialog', (d) => d.dismiss());
+    await pg.click('#reset');
+    if ((await pg.$$('#outs li')).length !== 1) errs.push('the game restarted without a yes');
+    pg.once('dialog', (d) => d.accept());
+    await pg.click('#modeSeg [data-value="pick"]');
+    if ((await pg.$$('#outs li')).length) errs.push('switching games kept the old one');
+    if ((await pg.$$('#winners li')).length !== 2) errs.push('past winners are not both listed');
+
+    // Repeated names are pointed out, and one tap removes them.
+    await pg.fill('#names', 'Ann\nBen\nann\nBen');
+    if (!/^2 names/.test(await pg.textContent('#dupesText'))) errs.push('repeats were not counted');
+    await pg.click('#dedupe');
+    if ((await pg.inputValue('#names')) !== 'Ann\nBen') errs.push('repeats were not removed');
+
+    // The presentation view shows only the wheel; stray keys don't leave it.
+    await pg.click('#presentBtn');
+    await pg.keyboard.press('s');
+    await pg.waitForTimeout(400);
+    if (!pg.url().endsWith('wheel.html')) errs.push('a stray key left the page');
+    else {
+      if (await pg.isVisible('.wheel-panel')) errs.push('the presentation view shows the list');
+      const fits = await pg.$eval(
+        '#stage',
+        (el) => el.getBoundingClientRect().bottom <= innerHeight
+      );
+      if (!fits) errs.push('the wheel does not fit the screen');
+      await pg.screenshot({ path: path.join(dir, 'wheel-presenting.png') });
+      await pg.click('#presentBtn');
+      if (!(await pg.isVisible('.wheel-panel'))) errs.push('the list did not come back');
+    }
+    for (const e of errs) failures.push(`[${name}] wheel: ${e}`);
     await pg.close();
   }
 

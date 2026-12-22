@@ -35,6 +35,7 @@ const NAV = [
       { href: 'production.html', icon: 'production', label: 'Production', tab: 'production' },
       { href: 'events.html', icon: 'events', label: 'Events', tab: 'events' },
       { href: 'show.html', icon: 'bolt', label: 'Show Mode' },
+      { href: 'wheel.html', icon: 'wheel', label: 'Spin the Wheel' },
     ],
   },
   {
@@ -1365,6 +1366,13 @@ function buildSearchIndex() {
       type: 'Page',
     },
     {
+      title: 'Spin the Wheel',
+      sub: 'Pick a name, or last one standing',
+      url: 'wheel.html',
+      icon: 'wheel',
+      type: 'Page',
+    },
+    {
       title: 'Content Planner',
       sub: 'Posts calendar, queue, templates',
       url: 'content.html',
@@ -1473,6 +1481,9 @@ document.addEventListener('keydown', (e) => {
     document.getElementById('audit-overlay')?.remove();
     return;
   }
+  // A page shown to other people (data-keys="none") shouldn't jump away on a
+  // stray key.
+  if (document.body.dataset.keys === 'none') return;
   // Single-key nav — skip when typing in a field
   const tag = document.activeElement?.tagName;
   if (

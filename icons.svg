@@ -59,4 +59,6 @@
   <symbol id="gamepad" viewBox="0 0 24 24"><path d="M7.5 7h9a5 5 0 0 1 4.9 6l-.7 3.4a2.4 2.4 0 0 1-4.1 1.2L14 15h-4l-2.6 2.6a2.4 2.4 0 0 1-4.1-1.2L2.6 13A5 5 0 0 1 7.5 7z"/><path d="M7.5 10v3.5M5.75 11.75h3.5M15.5 11h.01M17.5 13h.01"/></symbol>
   <symbol id="story" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/></symbol>
   <symbol id="video" viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10.5 5-3v9l-5-3"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></symbol>
+  <symbol id="wheel" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8.5"/><circle cx="12" cy="13" r="2"/><path d="M12 15v6.5M10.3 12l-5.7-3.2M13.7 12l5.7-3.2M10 2h4l-2 4z"/></symbol>
 </svg>
