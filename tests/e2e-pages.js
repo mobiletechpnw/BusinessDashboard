@@ -748,6 +748,81 @@ async function runMultiDeviceSyncTest(browser) {
   return failures;
 }
 
+// An order logged on the phone must reach the desktop's screen, not just its
+// storage, and must leave the phone even if it is locked straight away.
+async function runOrderSyncTest(browser) {
+  const failures = [];
+  const order = (id, customer) => ({
+    id,
+    date: new Date().toLocaleDateString('en-CA'),
+    customer,
+    product: 'Custom',
+    sets: 1,
+    salePrice: 50,
+    cogs: 10,
+  });
+  const cloud = {
+    vp_orders_v2: {
+      value: [order('o1', 'First Customer')],
+      updated_at: '2026-01-01T00:00:00.000Z',
+    },
+  };
+  const open = async () => {
+    const ctx = await browser.newContext({ serviceWorkers: 'block' });
+    await installFakeSupabase(ctx, cloud);
+    const pg = await ctx.newPage();
+    pg.on('pageerror', (e) => failures.push(`[order-sync] pageerror: ${e.message}`));
+    await pg.goto(BASE + 'vault-pine-collective.html', { waitUntil: 'domcontentloaded' });
+    await pg.evaluate(() => VpcSync.ready);
+    return { ctx, pg };
+  };
+  const phone = await open();
+  const desktop = await open();
+
+  // Locked right after saving: the page is hidden before the 800ms debounce.
+  await phone.pg.evaluate(
+    (o) => {
+      saveOrder(o);
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+    order('o2', 'Phone Customer')
+  );
+  await phone.pg.waitForTimeout(400);
+  if (!cloud.vp_orders_v2.value.some((o) => o.id === 'o2'))
+    failures.push('[order-sync] order not sent when the phone was locked right after saving');
+  await phone.pg.waitForTimeout(1000);
+
+  // "Sync now" on the desktop draws the new order without a reload.
+  await desktop.pg.evaluate(() => runNavAction('sync'));
+  await desktop.pg.waitForTimeout(600);
+  const shown = await desktop.pg.evaluate(() =>
+    document.getElementById('orderList').textContent.includes('Phone Customer')
+  );
+  if (!shown) failures.push('[order-sync] "Sync now" pulled the order but did not show it');
+
+  // A failed token refresh signs the device out only when it was refused.
+  for (const [status, keeps] of [
+    [503, true],
+    [400, false],
+  ]) {
+    const kept = await desktop.pg.evaluate(async (st) => {
+      const realFetch = window.fetch;
+      const before = VpcAuth.get() || { refresh_token: 'r', user: { id: 'test-user' } };
+      VpcAuth.save({ ...before, expires_at: 0 });
+      window.fetch = async () => new Response('{}', { status: st });
+      await VpcAuth.getValid();
+      window.fetch = realFetch;
+      return !!localStorage.getItem('vpc_auth_session');
+    }, status);
+    if (kept !== keeps)
+      failures.push(`[order-sync] refresh ${status}: session kept=${kept}, want ${keeps}`);
+  }
+  await phone.ctx.close();
+  await desktop.ctx.close();
+  return failures;
+}
+
 // Regression: logging an inventory value while the initial cloud pull is still
 // in flight must NOT be lost. The pull is mocked to be slow and to carry the
 // pre-save cloud state; the just-logged value has to survive the landing pull
@@ -848,6 +923,12 @@ async function runSyncRaceTest(browser) {
     `${multiFailures.length ? '✗' : '✓'} multi-device-sync (${multiFailures.length} failure(s))`
   );
   allFailures = allFailures.concat(multiFailures);
+
+  const orderFailures = await runOrderSyncTest(browser);
+  console.log(
+    `${orderFailures.length ? '✗' : '✓'} order-sync (${orderFailures.length} failure(s))`
+  );
+  allFailures = allFailures.concat(orderFailures);
 
   const raceFailures = await runSyncRaceTest(browser);
   console.log(

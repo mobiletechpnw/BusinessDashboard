@@ -112,6 +112,22 @@ const VER_SUFFIX = '__ver'; // cloud updated_at of that agreement (opaque tag)
 // "this device's changes": the cloud copy always replaces it.
 const SEED_TS = '1';
 
+// A phone can suspend a request so that it never finishes. Without a limit that
+// one request would block every later sync until the page is reloaded.
+const REQUEST_TIMEOUT_MS = 25_000;
+async function fetchWithTimeout(url, opts = {}) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { ...opts, signal: ctl.signal });
+    // Read the body inside the limit too: it can stall as well.
+    const body = await res.text();
+    return { ok: res.ok, status: res.status, body };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ── Auth ──────────────────────────────────────────────────────────────────────
 
 const VpcAuth = {
@@ -139,19 +155,35 @@ const VpcAuth = {
     return !!(s && s.access_token && s.expires_at > Date.now() + 120_000);
   },
 
-  async refresh(s) {
-    if (!s?.refresh_token) return null;
+  // One refresh at a time: a refresh token works once, so a second request
+  // running alongside could be refused and sign this device out.
+  refresh(s) {
+    if (!this._refreshing) {
+      this._refreshing = this._refresh(s).finally(() => (this._refreshing = null));
+    }
+    return this._refreshing;
+  },
+
+  async _refresh(s) {
+    if (!s?.refresh_token) {
+      this.clear();
+      return null;
+    }
     try {
-      const res = await fetch(`${VPC_SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
-        method: 'POST',
-        headers: { apikey: VPC_SUPABASE_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: s.refresh_token }),
-      });
+      const res = await fetchWithTimeout(
+        `${VPC_SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`,
+        {
+          method: 'POST',
+          headers: { apikey: VPC_SUPABASE_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: s.refresh_token }),
+        }
+      );
       if (!res.ok) {
-        this.clear();
+        // Only a refusal ends the session; a server hiccup is retried later.
+        if ([400, 401, 403].includes(res.status)) this.clear();
         return null;
       }
-      const d = await res.json();
+      const d = JSON.parse(res.body);
       const refreshed = {
         access_token: d.access_token,
         refresh_token: d.refresh_token || s.refresh_token,
@@ -165,7 +197,9 @@ const VpcAuth = {
     }
   },
 
-  // Returns a valid session (refreshing if needed), or null
+  // Returns a valid session (refreshing if needed), or null. After null, get()
+  // still returns the session if it just couldn't be refreshed right now (no
+  // connection), and nothing if the user has to sign in again.
   async getValid() {
     const s = this.get();
     if (!s) return null;
@@ -213,14 +247,17 @@ const VpcAuth = {
 async function sbFetch(path, opts = {}) {
   const session = await VpcAuth.getValid();
   if (!session && !window.location.pathname.endsWith('login.html')) {
-    VpcAuth.clear();
+    if (VpcAuth.get()) throw new Error('Could not reach the server');
     window.location.href = 'login.html';
     throw new Error('Not authenticated');
   }
   const token = session?.access_token || VPC_SUPABASE_KEY;
 
-  const res = await fetch(`${VPC_SUPABASE_URL}/rest/v1/${path}`, {
+  const res = await fetchWithTimeout(`${VPC_SUPABASE_URL}/rest/v1/${path}`, {
     ...opts,
+    // Leaving the page or locking the phone: let the save finish anyway.
+    // Browsers cap these requests at 64 KB; bigger ones are sent normally.
+    keepalive: document.hidden && !!opts.body && new Blob([opts.body]).size < 60_000,
     headers: {
       apikey: VPC_SUPABASE_KEY,
       Authorization: `Bearer ${token}`,
@@ -230,12 +267,11 @@ async function sbFetch(path, opts = {}) {
     },
   });
   if (!res.ok) {
-    const err = await res.text();
-    const e = new Error(`Supabase ${opts.method || 'GET'} ${path}: ${res.status} — ${err}`);
+    const e = new Error(`Supabase ${opts.method || 'GET'} ${path}: ${res.status} — ${res.body}`);
     e.status = res.status;
     throw e;
   }
-  return res.status === 204 ? null : res.json();
+  return res.body ? JSON.parse(res.body) : null;
 }
 
 async function sbUserId() {
@@ -508,6 +544,7 @@ const VpcSync = {
         this._agree(key, JSON.stringify(row.value), row.updated_at);
       }
       queuePush(key); // still racing after 5 rounds: retry on the next sync
+      this._emit('error', `Could not save ${key}`);
     } catch (e) {
       console.warn('[VpcSync] push failed:', e.message);
       queuePush(key);
@@ -562,12 +599,21 @@ const VpcSync = {
     for (const key of keys) await this.push(key);
   },
 
-  // One sync at a time; a call while one runs shares its result.
+  // One sync at a time; a call while one runs shares its result. Redraws the
+  // page itself when data arrived, so every caller ("Sync now" included) shows
+  // it: the next sync would find nothing new and never draw it.
   sync() {
     if (this._syncing) return this._syncing;
     this._syncing = (async () => {
       try {
         const result = await this.pull();
+        if (result.pulled > 0 && typeof window.renderAll === 'function') {
+          try {
+            window.renderAll();
+          } catch (e) {
+            console.error('[VpcSync] redraw failed:', e); // still send what's waiting
+          }
+        }
         await this.flushQueue();
         return result;
       } finally {
@@ -613,8 +659,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Full session validation (refresh if near-expired)
   const session = await VpcAuth.getValid();
-  if (!session) {
-    VpcAuth.clear();
+  if (!session && !VpcAuth.get()) {
     const here = encodeURIComponent(window.location.pathname + window.location.search);
     window.location.href = `login.html?redirect=${here}`;
     return;
@@ -622,19 +667,13 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Pull latest cloud data; re-render if new data arrived (fixes blank-on-new-device bug)
   try {
-    const { pulled } = await VpcSync.sync();
-    if (pulled > 0 && typeof window.renderAll === 'function') {
-      window.renderAll();
-    }
+    await VpcSync.sync();
   } finally {
     _firstSyncDone();
   }
 
   // Back online: pull first (another device may have moved on), then push.
-  window.addEventListener('online', async () => {
-    const { pulled } = await VpcSync.sync();
-    if (pulled > 0 && typeof window.renderAll === 'function') window.renderAll();
-  });
+  window.addEventListener('online', () => VpcSync.sync());
 
   // Another tab on this device saved or synced a key: redraw from storage so
   // this tab never shows — or saves on top of — an out-of-date copy.
@@ -662,8 +701,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       window.location.reload();
       return;
     }
-    const { pulled: p } = await VpcSync.sync();
-    if (p > 0 && typeof window.renderAll === 'function') window.renderAll();
+    await VpcSync.sync();
   }
 
   function startAutoSync() {
@@ -709,6 +747,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       }, 800)
     );
   };
+
+  // Phone locked, app switched or page closed: send waiting saves now. The
+  // debounce timer may not run again until the app is next opened.
+  const flushWaiting = () => {
+    for (const [key, timer] of _syncTimers) {
+      clearTimeout(timer);
+      VpcSync.push(key);
+    }
+    _syncTimers.clear();
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) flushWaiting();
+  });
+  window.addEventListener('pagehide', flushWaiting);
 })();
 
 // ── Exports ───────────────────────────────────────────────────────────────────
