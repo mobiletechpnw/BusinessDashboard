@@ -595,6 +595,13 @@ const VpcSync = {
   },
 
   async flushQueue() {
+    // The queue is a hint, not the truth: also send any key that differs from
+    // what the cloud last agreed to, so a change that lost its place in the
+    // queue can't stay on this device while it reports "Synced". The activity
+    // log is left out: it is written on every action and isn't pushed for it.
+    for (const key of SYNC_KEYS) {
+      if (key !== 'vpc_audit_log' && this._dirty(key)) queuePush(key);
+    }
     const keys = Object.keys(getPushQueue());
     for (const key of keys) await this.push(key);
   },

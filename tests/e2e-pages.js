@@ -801,6 +801,24 @@ async function runOrderSyncTest(browser) {
   );
   if (!shown) failures.push('[order-sync] "Sync now" pulled the order but did not show it');
 
+  // A change that lost its place in the upload queue (or never got one) must
+  // still be sent by the next sync, not sit on the phone looking "Synced".
+  await phone.pg.evaluate(
+    async (o) => {
+      const orders = [...rawOrders(), o];
+      Object.getPrototypeOf(localStorage).setItem.call(
+        localStorage,
+        'vp_orders_v2',
+        JSON.stringify(orders)
+      );
+      localStorage.removeItem('vpc_push_queue');
+      await VpcSync.sync();
+    },
+    order('o3', 'Stranded Customer')
+  );
+  if (!cloud.vp_orders_v2.value.some((o) => o.id === 'o3'))
+    failures.push('[order-sync] a change missing from the upload queue was never sent');
+
   // A failed token refresh signs the device out only when it was refused.
   for (const [status, keeps] of [
     [503, true],
